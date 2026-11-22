@@ -1217,6 +1217,10 @@ const { startPageBridge } = require('./page-bridge.js');
       || null;
   }
 
+  function getVideoScreenshotIdentity() {
+    return { videoId: location.pathname.match(/\/(BV\w+|av\d+)/i)?.[1] || '视频' };
+  }
+
   function getLiveIdentity(rootDocument = document) {
     const pathname = rootDocument.defaultView?.location?.pathname || '';
     const roomId = extractLiveRoomId(pathname) || '直播间';
@@ -2234,11 +2238,11 @@ const { startPageBridge } = require('./page-bridge.js');
     ? installLiveMediaCollector(pageWindow, initialLiveCaptureMode === 'rewind')
     : null;
 
-  if (IS_LIVE_PAGE) {
+  if (IS_LIVE_PAGE || location.pathname.startsWith('/video/')) {
     const startScreenshot = () => installLiveScreenshot({
       rootDocument: document,
       selectVideo: scanDocumentVideo,
-      getIdentity: () => getLiveIdentity(document),
+      getIdentity: () => IS_LIVE_PAGE ? getLiveIdentity(document) : getVideoScreenshotIdentity(),
       download: downloadBlob,
     });
     if (document.documentElement) startScreenshot();
@@ -4614,8 +4618,7 @@ const { startPageBridge } = require('./page-bridge.js');
     try {
       // Dragging the timeline shows the scrub layer; otherwise clipVideo holds the visible frame.
       const video = el.scrubVideo.classList.contains('active') ? el.scrubVideo : el.clipVideo;
-      const identity = state.clip.liveIdentity
-        || { streamerName: location.pathname.match(/\/(BV[\w]+)/i)?.[1] || '视频' };
+      const identity = state.clip.liveIdentity || getVideoScreenshotIdentity();
       const fileName = formatScreenshotFileName(new Date(), identity);
       const blob = await captureVideoPng(video, document, state.editorCrop);
       downloadBlob(blob, fileName);

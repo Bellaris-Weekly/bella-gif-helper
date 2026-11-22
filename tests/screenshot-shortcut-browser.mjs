@@ -25,21 +25,27 @@ const sources = {
   })();`,
 };
 const media = readFileSync(join(gifRoot, 'tests/fixtures/avc-bframes-fragmented.mp4'));
-const fixture = `<!doctype html><meta charset="utf-8"><title>fixture</title>
+const fixture = (videoPage = false) => `<!doctype html><meta charset="utf-8"><title>fixture</title>
 <style>body{margin:0}.player{position:relative;width:640px;background:black}.player video{width:100%;display:block}
-.web-player-icon-feedback{position:absolute;right:0;top:0}.player:fullscreen{width:100vw}.webfull{position:fixed;inset:0;width:100vw!important;z-index:9999}
+.web-player-icon-feedback,.bpx-player-top-issue{position:absolute;right:0;top:0}
+.bpx-player-top-issue-icon{display:inline-block;width:22px;height:22px}.player:fullscreen{width:100vw}.webfull{position:fixed;inset:0;width:100vw!important;z-index:9999}
 iframe{width:680px;height:430px;border:0}</style>
-<div class="player" id="player"><video id="source" autoplay muted loop playsinline src="/fixture.mp4"></video><div class="web-player-icon-feedback"></div></div>
+<div class="player" id="player"><video id="source" autoplay muted loop playsinline src="/fixture.mp4"></video>${videoPage
+  ? '<div class="bpx-player-top-issue"><span class="bpx-player-top-issue-icon"></span></div>'
+  : '<div class="web-player-icon-feedback"></div>'}</div>
 <input id="typing"><div contenteditable id="editable"></div>`;
 
 const browser = await chromium.launch({executablePath: process.argv[3], headless: true, args: ['--no-sandbox']});
 const results = [];
-async function makePage({legacy = false} = {}) {
+async function makePage({legacy = false, videoPage = false} = {}) {
   const context = await browser.newContext({viewport: {width: 1280, height: 900}, acceptDownloads: true});
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/fixture.mp4') return route.fulfill({contentType: 'video/mp4', body: media});
-    if (['/123', '/frame', '/activity'].includes(url.pathname)) return route.fulfill({contentType: 'text/html', body: fixture});
+    const videoRoute = url.pathname.startsWith('/video/');
+    if (videoRoute || ['/123', '/frame', '/activity'].includes(url.pathname)) {
+      return route.fulfill({contentType: 'text/html', body: fixture(videoRoute)});
+    }
     return route.fulfill({status: 404, contentType: 'application/json', body: '{}'});
   });
   const page = await context.newPage();
@@ -47,7 +53,7 @@ async function makePage({legacy = false} = {}) {
   page.on('pageerror', e => errors.push(e.message));
   const downloads = [];
   page.on('download', d => downloads.push(d));
-  await page.goto('https://live.bilibili.com/123');
+  await page.goto(videoPage ? 'https://www.bilibili.com/video/BV1xx411c7mD/' : 'https://live.bilibili.com/123');
   await page.evaluate(legacy => {
     window.__stores = {gif: {}, clip: {}};
     if (legacy) {
@@ -93,6 +99,44 @@ async function shot(f, key = 'p', frame = f.page) {
 }
 
 try {
+  for (const order of [['gif'], ['clip'], ['gif', 'clip'], ['clip', 'gif']]) {
+    const f = await makePage({videoPage: true});
+    try {
+      const key = order.length === 1 ? 'p' : 'j';
+      if (key === 'j') {
+        await f.page.evaluate(() => localStorage.setItem('bellaScreenshotShortcutV1', JSON.stringify({
+          shortcut: {code: 'KeyJ', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false},
+          updatedAt: 1, source: 'gif',
+        })));
+      }
+      const control = f.page.locator('.bpx-player-top-issue');
+      await control.evaluate(el => el.addEventListener('click', () => { window.feedbackOpened = true; }));
+      for (const name of order) await install(f.page, name);
+      await f.page.locator('#source').evaluate(video => video.pause());
+      await control.hover();
+      assert.equal(await control.getAttribute('title'), '截图');
+      assert.equal(await control.locator('[data-bella-screenshot-icon]').count(), 1);
+      const [download] = await Promise.all([f.page.waitForEvent('download'), control.click()]);
+      assert.match(download.suggestedFilename(), /^BV1xx411c7mD_.*\.png$/);
+      assert.equal(await f.page.evaluate(() => !!window.feedbackOpened), false);
+      await f.page.evaluate(() => {
+        history.pushState({}, '', '/video/av1234/');
+        const player = document.querySelector('#player');
+        const next = player.cloneNode(true);
+        next.querySelector('.bpx-player-top-issue-icon').innerHTML = '<svg></svg>';
+        player.replaceWith(next);
+      });
+      await f.page.waitForFunction(() => document.querySelector('video').readyState >= 2
+        && document.querySelector('.bpx-player-top-issue [data-bella-screenshot-icon]'));
+      if (key === 'j') await f.page.keyboard.press('p');
+      await shot(f, key);
+      assert.match(f.downloads.at(-1).suggestedFilename(), /^av1234_.*\.png$/);
+      assert.equal(f.downloads.length, 2);
+      assert.deepEqual(f.errors, []);
+      console.log('PASS video click, shortcut and player replacement', order.join(' → '));
+    } finally { await f.context.close(); }
+  }
+
   for (const order of process.argv.includes('--frames-only') ? [] : [['gif'], ['clip'], ['gif', 'clip'], ['clip', 'gif'], ['oldGif', 'clip'], ['oldClip', 'gif'], ['gif', 'oldClip'], ['clip', 'oldGif']]) {
     const f = await makePage();
     for (const name of order) await install(f.page, name);

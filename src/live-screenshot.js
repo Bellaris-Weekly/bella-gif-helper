@@ -1,6 +1,6 @@
 'use strict';
 
-const FEEDBACK_SELECTOR = '.web-player-icon-feedback';
+const FEEDBACK_SELECTOR = '.web-player-icon-feedback, .bpx-player-top-issue';
 const INSTALLED_ATTRIBUTE = 'data-bella-live-screenshot-installed';
 const SCREENSHOT_LABEL = '截图';
 const CAMERA_ICON = '<svg data-bella-screenshot-icon viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style="display:block;margin:8px;pointer-events:none;filter:drop-shadow(0 1px 2px #000a)"><path fill="white" fill-rule="evenodd" d="M8 5l1.5-2h5L16 5h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M12 8a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9z"/></svg>';
@@ -44,7 +44,7 @@ function captureVideoPng(video, rootDocument, crop = null) {
 function formatScreenshotFileName(date, identity) {
   const pad = (value, length = 2) => String(value).padStart(length, '0');
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}_${pad(date.getMilliseconds(), 3)}`;
-  const source = String(identity.streamerName || identity.roomId || '直播间').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
+  const source = String(identity.videoId || identity.streamerName || identity.roomId || '直播间').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
   return `${source}_${stamp}.png`;
 }
 
@@ -78,13 +78,28 @@ function installLiveScreenshot({ rootDocument, selectVideo, getIdentity, downloa
   };
 
   const enhance = (control) => {
-    if (!control.querySelector('[data-bella-screenshot-icon]')) control.innerHTML = CAMERA_ICON;
+    // The video player still queries this slot when its toolbar finishes loading.
+    const isVideoControl = control.matches('.bpx-player-top-issue');
+    const slot = isVideoControl ? control.querySelector('.bpx-player-top-issue-icon') : control;
+    if (!slot) return;
+    if (slot.childElementCount !== 1 || !slot.firstElementChild.hasAttribute('data-bella-screenshot-icon')) {
+      slot.innerHTML = CAMERA_ICON;
+      if (isVideoControl) {
+        const icon = slot.firstElementChild;
+        icon.style.margin = '0 auto';
+        icon.style.width = icon.style.height = '100%';
+      }
+    }
     control.title = SCREENSHOT_LABEL;
     control.setAttribute('aria-label', SCREENSHOT_LABEL);
     control.setAttribute('role', 'button');
     control.tabIndex = 0;
     if (controls.has(control)) return;
     controls.add(control);
+    if (isVideoControl) {
+      // Bilibili opens its own feedback tooltip on mouseenter.
+      control.addEventListener('mouseenter', event => event.stopImmediatePropagation(), true);
+    }
     let busy = false;
     const capture = async (event) => {
       event.preventDefault();
