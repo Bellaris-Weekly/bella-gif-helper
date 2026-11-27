@@ -6,7 +6,7 @@ const { createElasticNavIndicator } = require('./elastic-nav-indicator');
 //
 // 分段按钮只是原生 <select> 的「皮肤」：select 仍留在 DOM 里作为唯一数据源，
 // main.js 继续读写 select.value、监听它的 input/change 事件。
-// 按钮带 edit-lockable 类，导出时会被 updateModeUi() 一并锁定。
+// 按钮继承 select 的 edit-lockable 标记，导出时由 updateModeUi() 一并锁定。
 
 const SEGMENTED_SELECTOR = 'select[data-segmented]';
 
@@ -23,6 +23,7 @@ function enhanceSegmentedSelect(select) {
   const doc = select.ownerDocument;
   const group = doc.createElement('div');
   group.className = 'segmented';
+  if (select.dataset.segmented === 'elastic') group.classList.add('segmented-elastic');
   group.setAttribute('role', 'radiogroup');
   const labelledBy = select.id
     ? select.getRootNode().querySelector?.(`label[for="${select.id}"]`)
@@ -56,7 +57,8 @@ function enhanceSegmentedSelect(select) {
     for (const option of Array.from(select.options)) {
       const button = doc.createElement('button');
       button.type = 'button';
-      button.className = 'segmented-option edit-lockable';
+      button.className = 'segmented-option';
+      button.classList.toggle('edit-lockable', select.classList.contains('edit-lockable'));
       button.setAttribute('role', 'radio');
       button.dataset.value = option.value;
       button.textContent = option.textContent;
@@ -189,7 +191,7 @@ function animateSegmentedGroup(group) {
   thumb.setAttribute('aria-hidden', 'true');
   group.prepend(thumb);
   group.classList.add('has-thumb');
-  const moveElastic = group.matches('.settings-tabs') ? createElasticNavIndicator(thumb) : null;
+  const moveElastic = group.matches('.segmented-elastic') ? createElasticNavIndicator(thumb) : null;
   let placed = null;
   let frame = 0;
 

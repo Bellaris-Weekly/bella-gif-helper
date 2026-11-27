@@ -206,7 +206,7 @@ test('panel template keeps every element main.js looks up by id', () => {
     assert.ok(!seen.has(node.id), `duplicate id ${node.id}`);
     seen.add(node.id);
   }
-  for (const select of shadow.querySelectorAll('select[data-segmented]')) {
+  for (const select of shadow.querySelectorAll('#editStage select[data-segmented]')) {
     assert.ok(select.classList.contains('export-input'), `${select.id} must keep driving handleExportInputChange`);
     // main.js 用 String(number) 回写数值型选项（如 strokeScale），值必须是数字的规范字符串。
     for (const option of select.options) {

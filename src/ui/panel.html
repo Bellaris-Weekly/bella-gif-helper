@@ -25,8 +25,8 @@
       <div class="workspace">
         <div class="preview-toolbar">
           <div class="aspect-switch segmented" role="group" aria-label="裁剪比例">
-            <button id="aspectFreeBtn" class="segmented-option edit-lockable" type="button" aria-pressed="true" title="自由裁剪">自由</button>
-            <button id="aspectSquareBtn" class="segmented-option edit-lockable" type="button" aria-pressed="false" title="锁定裁剪比例为 1:1">1:1</button>
+            <button id="aspectFreeBtn" class="segmented-option edit-lockable" type="button" aria-pressed="true">自由</button>
+            <button id="aspectSquareBtn" class="segmented-option edit-lockable" type="button" aria-pressed="false">1:1</button>
           </div>
           <div id="previewPlaybackInfo" class="preview-playback-info hidden" aria-label="往返预览进度">
             <span id="previewDirection">待预览</span>
@@ -82,7 +82,7 @@
       </div>
 
       <div id="editorSettingsScroll">
-        <div class="settings-tabs segmented wide" role="tablist" aria-label="编辑选项">
+        <div class="settings-tabs segmented segmented-elastic wide" role="tablist" aria-label="编辑选项">
           <button id="settingsTabExport" class="segmented-option" type="button" role="tab" aria-selected="true" aria-controls="settingsPanelExport">导出</button>
           <button id="settingsTabEffects" class="segmented-option" type="button" role="tab" aria-selected="false" aria-controls="settingsPanelEffects">效果</button>
           <button id="settingsTabText" class="segmented-option" type="button" role="tab" aria-selected="false" aria-controls="settingsPanelText">文字</button>
@@ -95,11 +95,11 @@
           <div class="setting-row">
             <label for="fpsSelect">帧率</label>
             <select id="fpsSelect" class="edit-lockable export-input" data-segmented>
-              <option value="8" title="8 FPS">8</option>
-              <option value="10" title="10 FPS">10</option>
-              <option value="12" title="12 FPS" selected>12</option>
-              <option value="15" title="15 FPS">15</option>
-              <option value="20" title="20 FPS">20</option>
+              <option value="8">8</option>
+              <option value="10">10</option>
+              <option value="12" selected>12</option>
+              <option value="15">15</option>
+              <option value="20">20</option>
             </select>
           </div>
           <div class="setting-row">
@@ -147,7 +147,7 @@
             <div id="textLayerTabs" class="text-tabs"></div>
             <button id="addTextBtn" class="small-btn edit-lockable" type="button">＋ 添加</button>
           </div>
-          <div id="textEditorEmpty" class="text-empty">还没有文字。点「＋ 添加」后可直接在画面上拖动位置。</div>
+          <div id="textEditorEmpty" class="text-empty">添加后可在画面上拖动文字。</div>
           <div id="textEditor" class="hidden">
             <textarea id="captionText" class="edit-lockable export-input" maxlength="120" rows="2" placeholder="输入文字"></textarea>
             <div class="setting-row">
@@ -205,6 +205,14 @@
         </div>
         <div class="sheet-body">
           <section class="sheet-card">
+            <label class="sheet-label" for="themeSelect">外观</label>
+            <select id="themeSelect" data-segmented="elastic">
+              <option value="system" selected>系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </section>
+          <section class="sheet-card">
             <div class="sheet-row">
               <div class="sheet-row-text">
                 <label class="sheet-label" for="shortcutInput">启动快捷键</label>
@@ -222,7 +230,7 @@
               <button id="liveRewindModeBtn" type="button" class="segmented-option edit-lockable" aria-pressed="true">回溯</button>
               <button id="liveForwardModeBtn" type="button" class="segmented-option edit-lockable" aria-pressed="false">录制</button>
             </div>
-            <div class="sheet-hint">回溯：点击后直接剪辑此前最多 60 秒。录制：从点击时开始框选录制，最长 60 秒。切到录制会释放回溯缓存，切回后需要重新预热。</div>
+            <div class="sheet-hint">回溯可剪辑此前 60 秒。切到录制会清空缓存。</div>
           </section>
         </div>
       </div>

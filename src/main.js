@@ -2174,21 +2174,24 @@ const { startPageBridge } = require('./page-bridge.js');
     if (Object.keys(patch).length) writePrefs(patch);
   }
 
-  function readPrefs() {
-    if (prefsCache) return prefsCache;
-    let prefs = {};
+  function readStoredPrefs() {
     try {
       const stored = GM_getValue(PREFS_KEY, null);
-      if (stored && typeof stored === 'object' && !Array.isArray(stored)) prefs = stored;
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) return stored;
     } catch (error) { debugLog('readPrefs', error); }
-    prefsCache = prefs;
+    return null;
+  }
+
+  function readPrefs() {
+    if (prefsCache) return prefsCache;
+    prefsCache = readStoredPrefs() || {};
     migrateLegacyPrefs();
     return prefsCache;
   }
 
   function writePrefs(patch) {
-    const prefs = prefsCache || {};
-    Object.assign(prefs, patch);
+    // 其它标签页可能刚保存过外观或导出设置，只覆盖本次改动的字段。
+    const prefs = { ...(readStoredPrefs() || prefsCache), ...patch };
     prefsCache = prefs;
     try { GM_setValue(PREFS_KEY, prefs); } catch (error) { debugLog('writePrefs', error); }
     return prefs;
@@ -2428,6 +2431,7 @@ const { startPageBridge } = require('./page-bridge.js');
     shortcutInput: $('#shortcutInput'),
     closeBtn: $('#closeBtn'),
     settingsBtn: $('#settingsBtn'),
+    themeSelect: $('#themeSelect'),
     feedbackBtn: $('#feedbackBtn'),
     settingsSheet: $('#settingsSheet'),
     settingsCloseBtn: $('#settingsCloseBtn'),
@@ -6675,7 +6679,9 @@ const { startPageBridge } = require('./page-bridge.js');
       setProgress(100);
       downloadBlob(blob, fileName);
       setStatus(`已导出并下载 · ${formatFileSize(blob.size)}`, 'success');
-      showToast(`下载完成 · ${formatFileSize(blob.size)}`, 'success');
+      if (el.panel.classList.contains('hidden') || settingsSheet.isOpen() || feedbackSheet.isOpen()) {
+        showToast(el.status.textContent, 'success');
+      }
     } catch (error) {
       exportLog?.fail(error, { canceled: error instanceof CancelledError || Boolean(exportController?.signal.aborted) });
       setStatus(friendlyError(error), error instanceof CancelledError ? '' : 'error');
@@ -6850,6 +6856,20 @@ const { startPageBridge } = require('./page-bridge.js');
   });
 
   el.closeBtn.addEventListener('click', closePanel);
+  const savedTheme = readPrefs().theme;
+  el.themeSelect.value = hasSelectValue(el.themeSelect, savedTheme) ? savedTheme : 'system';
+  syncSegmentedSelect(el.themeSelect);
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme() {
+    const choice = el.themeSelect.value;
+    host.dataset.theme = choice === 'system' ? (systemDark.matches ? 'dark' : 'light') : choice;
+  }
+  applyTheme();
+  systemDark.addEventListener('change', applyTheme);
+  el.themeSelect.addEventListener('change', () => {
+    applyTheme();
+    writePrefs({ theme: el.themeSelect.value });
+  });
   bindTabs(el.settingsTabs);
   let settingsSheet = null;
   let feedbackSheet = null;

@@ -21,7 +21,7 @@
  * SOFTWARE.
  */
 
-// Adapted from the pill variant. The editor tabs are equal-width, so only
+// Adapted from the pill variant. The segments are equal-width, so only
 // their horizontal position needs a spring. The group owns layout and selection.
 function createElasticNavIndicator(thumb) {
   const view = thumb.ownerDocument.defaultView;
