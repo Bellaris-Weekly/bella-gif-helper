@@ -1,8 +1,14 @@
 # 第三方组件声明
 
-本文件记录贝报 GIF 助手在运行时加载的第三方组件及其许可证义务。
+本文件记录贝报 GIF 助手使用的第三方组件及其许可证义务。
 
-## 分发方式说明
+## 随脚本分发的页签动效
+
+编辑页签复用了 Stealthis 的 Elastic Nav Indicator（MIT）中的弹簧与拉伸实现。
+改编代码及完整许可声明位于 `src/ui/elastic-nav-indicator.js`，构建时一并保留在用户脚本中。
+[对应版本的上游源码](https://github.com/Foodhy/stealthis/tree/888a6b05bab131597e0b2a50b278f0141ad2402c/packages/content/resources/elastic-nav-indicator)
+
+## 通过 @resource 加载的媒体组件
 
 本项目**不复制、不内联、不自行托管**这些组件。`bella-gif-helper.user.js` 只通过
 `@resource` 元数据发布各组件在 jsDelivr（npm 镜像）上的地址，由用户浏览器在安装

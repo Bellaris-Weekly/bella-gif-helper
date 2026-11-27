@@ -1,5 +1,7 @@
 'use strict';
 
+const { createElasticNavIndicator } = require('./elastic-nav-indicator');
+
 // 面板里的轻量交互控件。
 //
 // 分段按钮只是原生 <select> 的「皮肤」：select 仍留在 DOM 里作为唯一数据源，
@@ -173,7 +175,7 @@ function bindTabs(tablist, { onChange } = {}) {
   return { select: (id) => select(tabs.find((tab) => tab.id === id)) };
 }
 
-// 分段按钮的选中滑块：一个独立的 .segmented-thumb 跟随选中项平移、伸缩（CSS transition）。
+// 分段按钮的选中滑块：一个独立的 .segmented-thumb 跟随选中项平移、伸缩。
 // 选中状态仍以按钮的 aria-checked / aria-pressed / aria-selected 为准，这里只观察它们。
 // 首次定位、从隐藏变为可见、尺寸变化时直接就位，不播放动画；只有切换选中项才滑动。
 const SELECTED = '.segmented-option[aria-checked="true"], .segmented-option[aria-pressed="true"], .segmented-option[aria-selected="true"]';
@@ -187,6 +189,7 @@ function animateSegmentedGroup(group) {
   thumb.setAttribute('aria-hidden', 'true');
   group.prepend(thumb);
   group.classList.add('has-thumb');
+  const moveElastic = group.matches('.settings-tabs') ? createElasticNavIndicator(thumb) : null;
   let placed = null;
   let frame = 0;
 
@@ -194,6 +197,7 @@ function animateSegmentedGroup(group) {
     const selected = group.querySelector(SELECTED);
     const width = selected?.offsetWidth || 0;
     if (!selected || !width) {
+      if (placed) moveElastic?.(placed.left, false);
       thumb.style.opacity = '0';
       placed = null;
       return;
@@ -203,13 +207,18 @@ function animateSegmentedGroup(group) {
     const top = selected.offsetTop;
     if (placed && placed.left === left && placed.width === width && placed.top === top && placed.height === height) return;
     const slide = animate && placed !== null;
-    thumb.classList.toggle('no-transition', !slide);
+    if (moveElastic) {
+      thumb.style.top = `${top}px`;
+      moveElastic(left, slide);
+    } else {
+      thumb.classList.toggle('no-transition', !slide);
+      thumb.style.transform = `translate(${left}px, ${top}px)`;
+    }
     thumb.style.width = `${width}px`;
     thumb.style.height = `${height}px`;
-    thumb.style.transform = `translate(${left}px, ${top}px)`;
     thumb.style.opacity = '1';
     placed = { left, width, top, height };
-    if (!slide) {
+    if (!moveElastic && !slide) {
       // 强制一次布局，让下次变化恢复过渡。
       void thumb.offsetWidth;
       thumb.classList.remove('no-transition');

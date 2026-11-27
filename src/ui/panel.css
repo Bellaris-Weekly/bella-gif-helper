@@ -797,7 +797,8 @@
     background: var(--color-surface);
     box-shadow: 0 0 0 1px var(--color-border);
   }
-  .settings-tabs { margin-bottom: 8px; }
+  .settings-tabs { margin-bottom: 8px; overflow: clip; }
+  .settings-tabs > .segmented-thumb { transition: none; will-change: transform; }
   #editorSettingsScroll [role="tabpanel"]:not(.hidden) { animation: panelFade 200ms ease-out; }
   @keyframes panelFade {
     from { opacity: 0; transform: translateY(3px); }

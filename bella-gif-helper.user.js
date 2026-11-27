@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         贝报 GIF 助手
 // @namespace    https://www.bk0717.com/
-// @version      1.6.4
+// @version      1.6.5
 // @description  B站直播回溯、视频框选录制与 GIF 编辑
 // @author       贝极星周报
 // @homepageURL  https://github.com/Bellaris-Weekly/bella-gif-helper
@@ -78,7 +78,7 @@
   var define_SCRIPT_METADATA_default;
   var init_define_SCRIPT_METADATA = __esm({
     "<define:__SCRIPT_METADATA__>"() {
-      define_SCRIPT_METADATA_default = { version: "1.6.4", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
+      define_SCRIPT_METADATA_default = { version: "1.6.5", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
     }
   });
 
@@ -1734,7 +1734,8 @@
     background: var(--color-surface);
     box-shadow: 0 0 0 1px var(--color-border);
   }
-  .settings-tabs { margin-bottom: 8px; }
+  .settings-tabs { margin-bottom: 8px; overflow: clip; }
+  .settings-tabs > .segmented-thumb { transition: none; will-change: transform; }
   #editorSettingsScroll [role="tabpanel"]:not(.hidden) { animation: panelFade 200ms ease-out; }
   @keyframes panelFade {
     from { opacity: 0; transform: translateY(3px); }
@@ -2355,11 +2356,88 @@
     }
   });
 
+  // src/ui/elastic-nav-indicator.js
+  var require_elastic_nav_indicator = __commonJS({
+    "src/ui/elastic-nav-indicator.js"(exports, module) {
+      init_define_SCRIPT_METADATA();
+      /*!
+       * Elastic Nav Indicator by Stealthis (2026), MIT License.
+       * https://github.com/Foodhy/stealthis/tree/888a6b05bab131597e0b2a50b278f0141ad2402c/packages/content/resources/elastic-nav-indicator
+       *
+       * Permission is hereby granted, free of charge, to any person obtaining a copy
+       * of this software and associated documentation files (the "Software"), to deal
+       * in the Software without restriction, including without limitation the rights
+       * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+       * copies of the Software, and to permit persons to whom the Software is
+       * furnished to do so, subject to the following conditions:
+       *
+       * The above copyright notice and this permission notice shall be included in all
+       * copies or substantial portions of the Software.
+       *
+       * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+       * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+       * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+       * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+       * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+       * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+       * SOFTWARE.
+       */
+      function createElasticNavIndicator(thumb) {
+        const view = thumb.ownerDocument.defaultView;
+        const reduceMotion = view.matchMedia?.("(prefers-reduced-motion: reduce)");
+        let position = 0;
+        let target = 0;
+        let velocity = 0;
+        let lastTime = 0;
+        let frame = null;
+        function paint() {
+          const scaleX = 1 + Math.min(0.55, Math.abs(velocity) * 35e-5);
+          const scaleY = 1 / (1 + (scaleX - 1) * 0.65);
+          thumb.style.transform = `translateX(${position}px) scale(${scaleX}, ${scaleY})`;
+        }
+        function snap() {
+          if (frame !== null) view.cancelAnimationFrame(frame);
+          frame = null;
+          position = target;
+          velocity = 0;
+          paint();
+        }
+        function tick(time) {
+          const dt = Math.min(0.05, (time - lastTime) / 1e3) || 0.016;
+          lastTime = time;
+          const step = dt / 4;
+          for (let i = 0; i < 4; i++) {
+            const force = -220 * (position - target) - 18 * velocity;
+            velocity += force * step;
+            position += velocity * step;
+          }
+          if (reduceMotion?.matches || Math.abs(position - target) < 0.15 && Math.abs(velocity) < 3) {
+            snap();
+            return;
+          }
+          paint();
+          frame = view.requestAnimationFrame(tick);
+        }
+        return function moveTo(left, animate) {
+          target = left;
+          if (!animate || reduceMotion?.matches || !view.requestAnimationFrame) {
+            snap();
+          } else if (frame === null) {
+            lastTime = view.performance.now();
+            frame = view.requestAnimationFrame(tick);
+          }
+        };
+      }
+      module.exports = { createElasticNavIndicator };
+    }
+  });
+
   // src/ui/controls.js
   var require_controls = __commonJS({
     "src/ui/controls.js"(exports, module) {
       "use strict";
       init_define_SCRIPT_METADATA();
+      var { createElasticNavIndicator } = require_elastic_nav_indicator();
       var SEGMENTED_SELECTOR = "select[data-segmented]";
       var syncers = /* @__PURE__ */ new WeakMap();
       function syncSegmentedSelect(select) {
@@ -2514,12 +2592,14 @@
         thumb.setAttribute("aria-hidden", "true");
         group.prepend(thumb);
         group.classList.add("has-thumb");
+        const moveElastic = group.matches(".settings-tabs") ? createElasticNavIndicator(thumb) : null;
         let placed = null;
         let frame = 0;
         function place(animate) {
           const selected = group.querySelector(SELECTED);
           const width = selected?.offsetWidth || 0;
           if (!selected || !width) {
+            if (placed) moveElastic?.(placed.left, false);
             thumb.style.opacity = "0";
             placed = null;
             return;
@@ -2529,13 +2609,18 @@
           const top = selected.offsetTop;
           if (placed && placed.left === left && placed.width === width && placed.top === top && placed.height === height) return;
           const slide = animate && placed !== null;
-          thumb.classList.toggle("no-transition", !slide);
+          if (moveElastic) {
+            thumb.style.top = `${top}px`;
+            moveElastic(left, slide);
+          } else {
+            thumb.classList.toggle("no-transition", !slide);
+            thumb.style.transform = `translate(${left}px, ${top}px)`;
+          }
           thumb.style.width = `${width}px`;
           thumb.style.height = `${height}px`;
-          thumb.style.transform = `translate(${left}px, ${top}px)`;
           thumb.style.opacity = "1";
           placed = { left, width, top, height };
-          if (!slide) {
+          if (!moveElastic && !slide) {
             void thumb.offsetWidth;
             thumb.classList.remove("no-transition");
           }

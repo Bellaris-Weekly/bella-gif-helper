@@ -216,3 +216,47 @@ test('panel template keeps every element main.js looks up by id', () => {
     }
   }
 });
+
+test('elastic indicator retargets in flight and snaps for reduced motion', () => {
+  const { createElasticNavIndicator } = require('../src/ui/elastic-nav-indicator');
+  const { window, document } = mount('');
+  const motion = { matches: false };
+  window.matchMedia = () => motion;
+  let pending = null;
+  let time = window.performance.now();
+  window.requestAnimationFrame = (callback) => {
+    assert.equal(pending, null, 'one spring loop even after repeated picks');
+    pending = callback;
+    return 1;
+  };
+  window.cancelAnimationFrame = () => { pending = null; };
+  const advance = () => {
+    const callback = pending;
+    pending = null;
+    time += 16;
+    callback(time);
+  };
+  const thumb = document.createElement('span');
+  const moveTo = createElasticNavIndicator(thumb);
+  moveTo(2, false);
+  const origin = thumb.style.transform;
+  moveTo(202, true);
+  advance();
+  const inFlight = thumb.style.transform;
+  assert.notEqual(inFlight, origin);
+  assert.doesNotMatch(inFlight, /scale\(1, 1\)/);
+  moveTo(2, true);
+  assert.equal(thumb.style.transform, inFlight);
+  for (let i = 0; pending && i < 120; i++) advance();
+  assert.equal(pending, null);
+  assert.equal(thumb.style.transform, origin);
+
+  moveTo(102, true);
+  motion.matches = true;
+  advance();
+  assert.equal(thumb.style.transform, 'translateX(102px) scale(1, 1)');
+  moveTo(2, true);
+  assert.equal(pending, null);
+  assert.equal(thumb.style.transform, origin);
+  window.close();
+});
