@@ -7,6 +7,7 @@ const { createLoopPreviewClock, prepareLoopPreviewFrames } = require('./loop-pre
 
 const { buildPanelTemplate } = require('./ui/panel.js');
 const { enhanceSegmentedSelects, syncSegmentedSelect, animateSegmentedGroups, bindSheet, bindTabs } = require('./ui/controls.js');
+const { bindPanelPickers } = require('./ui/pickers.js');
 const { bindFeedbackForm } = require('./ui/feedback.js');
 const { createDiagnosticReporter, FEEDBACK_LIMIT } = require('./diagnostics.js');
 
@@ -103,6 +104,7 @@ const { startPageBridge } = require('./page-bridge.js');
     return tagName === 'input'
       || tagName === 'textarea'
       || tagName === 'select'
+      || target.getAttribute?.('role') === 'combobox'
       || Boolean(target.isContentEditable)
       || String(target.contentEditable || '').toLowerCase() === 'true';
   }
@@ -2425,12 +2427,13 @@ const { startPageBridge } = require('./page-bridge.js');
 
   const shadow = host.attachShadow({ mode: 'open' });
   shadow.innerHTML = buildPanelTemplate(SCRIPT_NAME);
+  const pickers = bindPanelPickers(shadow);
   enhanceSegmentedSelects(shadow);
   animateSegmentedGroups(shadow);
   // 面板内文本框的按键不冒泡到页面，避免触发 B 站播放器快捷键（空格暂停等）。
   for (const type of ['keydown', 'keyup', 'keypress']) {
     shadow.addEventListener(type, (event) => {
-      if (event.target?.matches?.('textarea')) event.stopPropagation();
+      if (event.target?.matches?.('textarea, #colorPicker input')) event.stopPropagation();
     });
   }
 
@@ -2946,6 +2949,7 @@ const { startPageBridge } = require('./page-bridge.js');
     el.selectionToolbar.classList.toggle('hidden', !showSelectionTools);
 
     const lockEditor = state.mode === 'exporting';
+    if (!editVisible || lockEditor) pickers.close();
     el.panel.setAttribute('aria-busy', String(lockEditor));
     $$('.edit-lockable').forEach((node) => {
       node.disabled = lockEditor;
@@ -3855,6 +3859,7 @@ const { startPageBridge } = require('./page-bridge.js');
   }
 
   function closePanel() {
+    pickers.close();
     closePanelSheets();
     clearEditorViewportAnimation();
     cancelEditorPreviewRender();
@@ -5372,6 +5377,7 @@ const { startPageBridge } = require('./page-bridge.js');
       if (el.fontScaleValue) el.fontScaleValue.textContent = `${Math.round(active.fontScale * 100)}%`;
       el.textColor.value = active.textColor;
       el.strokeColor.value = active.strokeColor;
+      pickers.syncColors();
       el.strokeScale.value = String(active.strokeScale);
       syncSegmentedSelect(el.strokeScale);
       syncTextColorSwatches();
@@ -6984,6 +6990,7 @@ const { startPageBridge } = require('./page-bridge.js');
   el.textColorSwatches.forEach((button) => {
     button.addEventListener('click', () => {
       el.textColor.value = button.dataset.textColor;
+      pickers.syncColors();
       updateActiveTextLayerFromControls();
     });
   });

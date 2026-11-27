@@ -34,7 +34,7 @@ function enhanceSegmentedSelect(select) {
     group.setAttribute('aria-label', select.getAttribute('aria-label'));
   }
   select.dataset.segmentedReady = 'true';
-  select.classList.add('segmented-source');
+  select.hidden = true;
   select.tabIndex = -1;
   select.setAttribute('aria-hidden', 'true');
   select.insertAdjacentElement('afterend', group);

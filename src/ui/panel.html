@@ -89,8 +89,9 @@
         </div>
         <section id="settingsPanelExport" class="settings-group" role="tabpanel" aria-labelledby="settingsTabExport">
           <div class="setting-row">
-            <label for="resolutionSelect">尺寸</label>
-            <div class="select-wrap"><select id="resolutionSelect" class="edit-lockable export-input"></select></div>
+            <label id="resolutionLabel" for="resolutionButton">尺寸</label>
+            <select id="resolutionSelect" class="edit-lockable export-input" hidden></select>
+            <button id="resolutionButton" class="picker-trigger edit-lockable" type="button" role="combobox" aria-labelledby="resolutionLabel" aria-controls="resolutionMenu" aria-expanded="false">--</button>
           </div>
           <div class="setting-row">
             <label for="fpsSelect">帧率</label>
@@ -164,7 +165,7 @@
                 <button type="button" class="color-swatch edit-lockable" data-text-color="#db7d74" style="--swatch-color: #db7d74" aria-label="文字颜色 #db7d74" aria-pressed="false" title="#db7d74"></button>
                 <button type="button" class="color-swatch edit-lockable" data-text-color="#576690" style="--swatch-color: #576690" aria-label="文字颜色 #576690" aria-pressed="false" title="#576690"></button>
                 <button type="button" class="color-swatch edit-lockable" data-text-color="#e799b0" style="--swatch-color: #e799b0" aria-label="文字颜色 #e799b0" aria-pressed="false" title="#e799b0"></button>
-                <input id="textColor" class="edit-lockable export-input custom-color" type="color" value="#ffffff" title="自定义文字颜色" aria-label="自定义文字颜色">
+                <button id="textColor" class="color-trigger edit-lockable export-input custom-color" type="button" value="#ffffff" title="自定义文字颜色" aria-label="自定义文字颜色" aria-haspopup="dialog" aria-controls="colorPicker" aria-expanded="false"></button>
               </div>
             </div>
             <div class="setting-row">
@@ -175,7 +176,7 @@
                   <option value="0.14" selected>标准</option>
                   <option value="0.2">粗</option>
                 </select>
-                <input id="strokeColor" class="edit-lockable export-input" type="color" value="#ffffff" title="描边颜色" aria-label="描边颜色">
+                <button id="strokeColor" class="color-trigger edit-lockable export-input" type="button" value="#ffffff" title="描边颜色" aria-label="描边颜色" aria-haspopup="dialog" aria-controls="colorPicker" aria-expanded="false"></button>
               </div>
             </div>
           </div>
@@ -258,6 +259,17 @@
         </div>
       </div>
     </form>
+  </div>
+  <div id="resolutionMenu" class="picker-popup" role="listbox" aria-labelledby="resolutionLabel" hidden></div>
+  <div id="colorPicker" class="picker-popup color-picker" role="dialog" aria-label="颜色" hidden>
+    <div class="color-code-row">
+      <span class="color-preview" aria-hidden="true"></span>
+      <label for="colorHex">HEX</label>
+      <input id="colorHex" type="text" maxlength="7" spellcheck="false" autocomplete="off">
+    </div>
+    <label class="color-channel">R<input type="range" min="0" max="255" aria-label="红色"><output></output></label>
+    <label class="color-channel">G<input type="range" min="0" max="255" aria-label="绿色"><output></output></label>
+    <label class="color-channel">B<input type="range" min="0" max="255" aria-label="蓝色"><output></output></label>
   </div>
   <span class="panel-resize-handle" data-panel-resize="n" role="button" aria-label="调整窗口上边缘" tabindex="0"></span>
   <span class="panel-resize-handle" data-panel-resize="s" role="button" aria-label="调整窗口下边缘" tabindex="0"></span>
