@@ -102,34 +102,66 @@ test('options added later are rendered, and arrow keys move the selection', asyn
   assert.equal(select.value, '8', 'disabled (export-locked) options cannot be chosen');
 });
 
-test('the selection thumb jumps into place first, then slides to newly selected options', async () => {
-  const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>', { pretendToBeVisual: true });
-  const shadow = dom.window.document.getElementById('host').attachShadow({ mode: 'open' });
-  shadow.innerHTML = SELECT;
-  const lay = (button, index) => {
-    for (const [key, value] of Object.entries({ offsetLeft: 2 + index * 40, offsetWidth: 38, offsetTop: 2, offsetHeight: 26 })) {
-      Object.defineProperty(button, key, { configurable: true, get: () => value });
-    }
+// A deterministic frame clock also lets tests assert that idle indicators stop scheduling work.
+function frameClock(window) {
+  const callbacks = new Map();
+  let nextId = 0;
+  let time = window.performance.now();
+  window.requestAnimationFrame = (callback) => {
+    callbacks.set(++nextId, callback);
+    return nextId;
   };
-  enhanceSegmentedSelects(shadow);
-  shadow.querySelectorAll('.segmented-option').forEach(lay);
-  const [anim] = animateSegmentedGroups(shadow);
-  const thumb = shadow.querySelector('.segmented > .segmented-thumb');
-  assert.ok(anim && thumb);
-  assert.equal(thumb.style.transform, 'translate(42px, 2px)');
+  window.cancelAnimationFrame = id => callbacks.delete(id);
+  function advance() {
+    time += 16;
+    for (const [id, callback] of [...callbacks]) {
+      if (callbacks.delete(id)) callback(time);
+    }
+  }
+  function settle() {
+    for (let i = 0; callbacks.size && i < 120; i++) advance();
+    assert.equal(callbacks.size, 0, 'animation settles');
+  }
+  return { advance, settle };
+}
+
+test('ordinary segmented selects use the spring and keep one thumb when options change', async () => {
+  const { window, shadow, document } = mount(SELECT);
+  const clock = frameClock(window);
+  const [group] = enhanceSegmentedSelects(shadow);
+  for (const [index, button] of options(shadow).entries()) {
+    Object.defineProperties(button, {
+      offsetLeft: { value: 2 + index * 40 },
+      offsetWidth: { value: index === 2 ? 60 : 38 },
+      offsetHeight: { value: 26 },
+      offsetTop: { value: 2 },
+    });
+  }
+  animateSegmentedGroups(shadow);
+  const thumb = group.querySelector('.segmented-thumb');
+  assert.equal(thumb.style.transform, 'translateX(42px) scale(1, 1)');
   assert.equal(thumb.style.width, '38px');
-  assert.equal(thumb.classList.contains('no-transition'), false);
-  assert.equal(animateSegmentedGroups(shadow).length, 0, 'one thumb per group');
-  shadow.querySelectorAll('.segmented-option')[2].click();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(thumb.style.transform, 'translate(82px, 2px)');
-  assert.equal(thumb.classList.contains('no-transition'), false, 'a user pick slides');
-  const extra = dom.window.document.createElement('option');
+  animateSegmentedGroups(shadow);
+  assert.equal(group.querySelectorAll('.segmented-thumb').length, 1);
+
+  options(shadow)[2].click();
+  await Promise.resolve(); // Deliver the selection mutation before advancing frames.
+  clock.advance();
+  clock.advance();
+  assert.doesNotMatch(thumb.style.transform, /scale\(1, 1\)/);
+  const movingWidth = parseFloat(thumb.style.width);
+  assert.ok(movingWidth > 38 && movingWidth < 60);
+  clock.settle();
+  assert.equal(thumb.style.transform, 'translateX(82px) scale(1, 1)');
+  assert.equal(thumb.style.width, '60px');
+
+  const extra = document.createElement('option');
   extra.value = '24';
-  extra.textContent = '24';
   shadow.querySelector('select').appendChild(extra);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.ok(shadow.querySelector('.segmented > .segmented-thumb'), 're-rendering options keeps the thumb');
+  await Promise.resolve();
+  assert.equal(options(shadow).length, 4);
+  assert.equal(group.querySelector('.segmented-thumb'), thumb);
+  window.close();
 });
 
 test('sheet opens from its button, closes from back button and Esc, and returns focus', () => {
@@ -222,41 +254,28 @@ test('elastic indicator retargets in flight and snaps for reduced motion', () =>
   const { window, document } = mount('');
   const motion = { matches: false };
   window.matchMedia = () => motion;
-  let pending = null;
-  let time = window.performance.now();
-  window.requestAnimationFrame = (callback) => {
-    assert.equal(pending, null, 'one spring loop even after repeated picks');
-    pending = callback;
-    return 1;
-  };
-  window.cancelAnimationFrame = () => { pending = null; };
-  const advance = () => {
-    const callback = pending;
-    pending = null;
-    time += 16;
-    callback(time);
-  };
+  const clock = frameClock(window);
   const thumb = document.createElement('span');
   const moveTo = createElasticNavIndicator(thumb);
-  moveTo(2, false);
+  moveTo(2, 45, false);
   const origin = thumb.style.transform;
-  moveTo(202, true);
-  advance();
+  moveTo(202, 90, true);
+  clock.advance();
   const inFlight = thumb.style.transform;
   assert.notEqual(inFlight, origin);
   assert.doesNotMatch(inFlight, /scale\(1, 1\)/);
-  moveTo(2, true);
+  moveTo(2, 45, true);
   assert.equal(thumb.style.transform, inFlight);
-  for (let i = 0; pending && i < 120; i++) advance();
-  assert.equal(pending, null);
+  clock.settle();
   assert.equal(thumb.style.transform, origin);
 
-  moveTo(102, true);
+  moveTo(102, 60, true);
   motion.matches = true;
-  advance();
+  clock.advance();
+  assert.equal(thumb.style.width, '60px');
   assert.equal(thumb.style.transform, 'translateX(102px) scale(1, 1)');
-  moveTo(2, true);
-  assert.equal(pending, null);
+  moveTo(2, 45, true);
+  assert.equal(thumb.style.width, '45px');
   assert.equal(thumb.style.transform, origin);
   window.close();
 });

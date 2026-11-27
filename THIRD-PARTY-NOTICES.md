@@ -2,9 +2,9 @@
 
 本文件记录贝报 GIF 助手使用的第三方组件及其许可证义务。
 
-## 随脚本分发的页签动效
+## 随脚本分发的分段控件动效
 
-编辑页签复用了 Stealthis 的 Elastic Nav Indicator（MIT）中的弹簧与拉伸实现。
+分段控件的选中滑块复用了 Stealthis 的 Elastic Nav Indicator（MIT）中的弹簧与拉伸实现。
 改编代码及完整许可声明位于 `src/ui/elastic-nav-indicator.js`，构建时一并保留在用户脚本中。
 [对应版本的上游源码](https://github.com/Foodhy/stealthis/tree/888a6b05bab131597e0b2a50b278f0141ad2402c/packages/content/resources/elastic-nav-indicator)
 

@@ -23,7 +23,6 @@ function enhanceSegmentedSelect(select) {
   const doc = select.ownerDocument;
   const group = doc.createElement('div');
   group.className = 'segmented';
-  if (select.dataset.segmented === 'elastic') group.classList.add('segmented-elastic');
   group.setAttribute('role', 'radiogroup');
   const labelledBy = select.id
     ? select.getRootNode().querySelector?.(`label[for="${select.id}"]`)
@@ -183,7 +182,7 @@ function bindTabs(tablist, { onChange } = {}) {
 const SELECTED = '.segmented-option[aria-checked="true"], .segmented-option[aria-pressed="true"], .segmented-option[aria-selected="true"]';
 
 function animateSegmentedGroup(group) {
-  if (!group || group.querySelector(':scope > .segmented-thumb')) return null;
+  if (group.querySelector(':scope > .segmented-thumb')) return;
   const doc = group.ownerDocument;
   const View = doc.defaultView;
   const thumb = doc.createElement('span');
@@ -191,40 +190,22 @@ function animateSegmentedGroup(group) {
   thumb.setAttribute('aria-hidden', 'true');
   group.prepend(thumb);
   group.classList.add('has-thumb');
-  const moveElastic = group.matches('.segmented-elastic') ? createElasticNavIndicator(thumb) : null;
-  let placed = null;
+  const moveTo = createElasticNavIndicator(thumb);
+  thumb.hidden = true;
   let frame = 0;
 
   function place(animate) {
     const selected = group.querySelector(SELECTED);
     const width = selected?.offsetWidth || 0;
-    if (!selected || !width) {
-      if (placed) moveElastic?.(placed.left, false);
-      thumb.style.opacity = '0';
-      placed = null;
+    if (!width) {
+      if (!thumb.hidden) moveTo(0, 0, false);
+      thumb.hidden = true;
       return;
     }
-    const left = selected.offsetLeft;
-    const height = selected.offsetHeight;
-    const top = selected.offsetTop;
-    if (placed && placed.left === left && placed.width === width && placed.top === top && placed.height === height) return;
-    const slide = animate && placed !== null;
-    if (moveElastic) {
-      thumb.style.top = `${top}px`;
-      moveElastic(left, slide);
-    } else {
-      thumb.classList.toggle('no-transition', !slide);
-      thumb.style.transform = `translate(${left}px, ${top}px)`;
-    }
-    thumb.style.width = `${width}px`;
-    thumb.style.height = `${height}px`;
-    thumb.style.opacity = '1';
-    placed = { left, width, top, height };
-    if (!moveElastic && !slide) {
-      // 强制一次布局，让下次变化恢复过渡。
-      void thumb.offsetWidth;
-      thumb.classList.remove('no-transition');
-    }
+    thumb.style.top = `${selected.offsetTop}px`;
+    thumb.style.height = `${selected.offsetHeight}px`;
+    moveTo(selected.offsetLeft, width, animate && !thumb.hidden);
+    thumb.hidden = false;
   }
 
   function schedule(animate) {
@@ -234,20 +215,19 @@ function animateSegmentedGroup(group) {
   }
 
   if (View?.MutationObserver) {
-    new View.MutationObserver(() => schedule(true)).observe(group, {
+    new View.MutationObserver((records) => schedule(records.every(record => record.type === 'attributes'))).observe(group, {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['aria-checked', 'aria-pressed', 'aria-selected', 'disabled'],
+      attributeFilter: ['aria-checked', 'aria-pressed', 'aria-selected'],
     });
   }
   if (View?.ResizeObserver) new View.ResizeObserver(() => schedule(false)).observe(group);
   place(false);
-  return { place };
 }
 
 function animateSegmentedGroups(root) {
-  return Array.from(root.querySelectorAll('.segmented')).map(animateSegmentedGroup).filter(Boolean);
+  root.querySelectorAll('.segmented').forEach(animateSegmentedGroup);
 }
 
 module.exports = {

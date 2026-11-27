@@ -21,28 +21,48 @@
  * SOFTWARE.
  */
 
-// Adapted from the pill variant. The segments are equal-width, so only
-// their horizontal position needs a spring. The group owns layout and selection.
+// Position and width use the same spring from the upstream pill variant.
+class Spring {
+  value = 0;
+  target = 0;
+  velocity = 0;
+
+  snap() {
+    this.value = this.target;
+    this.velocity = 0;
+  }
+
+  step(dt) {
+    const force = -220 * (this.value - this.target) - 18 * this.velocity;
+    this.velocity += force * dt;
+    this.value += this.velocity * dt;
+  }
+
+  get settled() {
+    return Math.abs(this.value - this.target) < 0.15 && Math.abs(this.velocity) < 3;
+  }
+}
+
 function createElasticNavIndicator(thumb) {
   const view = thumb.ownerDocument.defaultView;
   const reduceMotion = view.matchMedia?.('(prefers-reduced-motion: reduce)');
-  let position = 0;
-  let target = 0;
-  let velocity = 0;
+  const left = new Spring();
+  const width = new Spring();
   let lastTime = 0;
   let frame = null;
 
   function paint() {
-    const scaleX = 1 + Math.min(0.55, Math.abs(velocity) * 0.00035);
+    const scaleX = 1 + Math.min(0.55, Math.abs(left.velocity) * 0.00035);
     const scaleY = 1 / (1 + (scaleX - 1) * 0.65);
-    thumb.style.transform = `translateX(${position}px) scale(${scaleX}, ${scaleY})`;
+    thumb.style.width = `${width.value}px`;
+    thumb.style.transform = `translateX(${left.value}px) scale(${scaleX}, ${scaleY})`;
   }
 
   function snap() {
     if (frame !== null) view.cancelAnimationFrame(frame);
     frame = null;
-    position = target;
-    velocity = 0;
+    left.snap();
+    width.snap();
     paint();
   }
 
@@ -51,11 +71,10 @@ function createElasticNavIndicator(thumb) {
     lastTime = time;
     const step = dt / 4;
     for (let i = 0; i < 4; i++) {
-      const force = -220 * (position - target) - 18 * velocity;
-      velocity += force * step;
-      position += velocity * step;
+      left.step(step);
+      width.step(step);
     }
-    if (reduceMotion?.matches || (Math.abs(position - target) < 0.15 && Math.abs(velocity) < 3)) {
+    if (reduceMotion?.matches || (left.settled && width.settled)) {
       snap();
       return;
     }
@@ -63,8 +82,10 @@ function createElasticNavIndicator(thumb) {
     frame = view.requestAnimationFrame(tick);
   }
 
-  return function moveTo(left, animate) {
-    target = left;
+  return function moveTo(nextLeft, nextWidth, animate) {
+    if (animate && nextLeft === left.target && nextWidth === width.target) return;
+    left.target = nextLeft;
+    width.target = nextWidth;
     if (!animate || reduceMotion?.matches || !view.requestAnimationFrame) {
       snap();
     } else if (frame === null) {

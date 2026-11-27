@@ -2946,8 +2946,6 @@ const { startPageBridge } = require('./page-bridge.js');
     if (el.liveModeSwitch) {
       el.liveModeSwitch.classList.toggle('hidden', !IS_LIVE_PAGE);
       const rewindActive = state.liveCaptureMode === 'rewind';
-      el.liveRewindModeBtn.classList.toggle('active', rewindActive);
-      el.liveForwardModeBtn.classList.toggle('active', !rewindActive);
       el.liveRewindModeBtn.setAttribute('aria-pressed', String(rewindActive));
       el.liveForwardModeBtn.setAttribute('aria-pressed', String(!rewindActive));
     }

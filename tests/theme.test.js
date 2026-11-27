@@ -23,7 +23,7 @@ function openEditor(t, store, dark) {
   window.GM_setValue = (key, value) => { store[key] = structuredClone(value); };
   window.eval(script);
   const host = window.document.querySelector('#bili-gif-maker-host');
-  const group = host.shadowRoot.querySelector('#themeSelect + .segmented-elastic');
+  const group = host.shadowRoot.querySelector('#themeSelect + .segmented');
   const checked = () => group.querySelector('[aria-checked="true"]').dataset.value;
   const choose = value => group.querySelector(`[data-value="${value}"]`).click();
   function changeSystem(matches) {

@@ -410,7 +410,7 @@
   }
   .segmented-option:disabled { cursor: not-allowed; opacity: .5; }
   /* 选中滑块：has-thumb 的组里，选中项本身不再画底色，由滑块平移过去 */
-  .segmented.has-thumb { position: relative; isolation: isolate; }
+  .segmented.has-thumb { position: relative; isolation: isolate; overflow: clip; }
   .segmented-thumb {
     position: absolute;
     left: 0;
@@ -421,17 +421,8 @@
     border-radius: var(--radius-compact);
     background: var(--color-thumb);
     box-shadow: var(--shadow-control);
-    opacity: 0;
     pointer-events: none;
-    transition:
-      transform 260ms cubic-bezier(.32, .72, 0, 1),
-      width 260ms cubic-bezier(.32, .72, 0, 1),
-      opacity 120ms ease-out;
-    will-change: transform, width;
   }
-  .segmented-elastic { overflow: clip; }
-  .segmented-elastic > .segmented-thumb { transition: none; will-change: transform; }
-  .segmented-thumb.no-transition { transition: none; }
   .segmented.has-thumb .segmented-option { position: relative; z-index: 1; }
   .segmented.has-thumb .segmented-option[aria-checked="true"],
   .segmented.has-thumb .segmented-option[aria-pressed="true"],
@@ -440,7 +431,7 @@
     box-shadow: none;
   }
   .segmented.has-thumb .segmented-option:hover { background: transparent; }
-  .segmented:has(.segmented-option:disabled) .segmented-thumb { opacity: .55 !important; }
+  .segmented:has(.segmented-option:disabled) .segmented-thumb { opacity: .55; }
   .segmented-option:focus-visible { outline-offset: 0; }
   .segmented-source {
     position: absolute !important;
@@ -1401,7 +1392,6 @@
     #pageSelectionMarker.recording,
     .sheet-layer,
     #editorSettingsScroll [role="tabpanel"] { animation: none !important; }
-    .segmented-thumb { transition: none !important; }
     #timelineFilmstrip,
     #timelineTrack.timeline-refitting .timeline-handle,
     #timelineTrack.timeline-refitting #timelineSelected,
