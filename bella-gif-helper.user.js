@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         贝报 GIF 助手
 // @namespace    https://www.bk0717.com/
-// @version      1.6.7
+// @version      1.6.8
 // @description  B站直播回溯、视频框选录制与 GIF 编辑
 // @author       贝极星周报
 // @homepageURL  https://github.com/Bellaris-Weekly/bella-gif-helper
@@ -78,7 +78,7 @@
   var define_SCRIPT_METADATA_default;
   var init_define_SCRIPT_METADATA = __esm({
     "<define:__SCRIPT_METADATA__>"() {
-      define_SCRIPT_METADATA_default = { version: "1.6.7", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
+      define_SCRIPT_METADATA_default = { version: "1.6.8", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
     }
   });
 
@@ -1598,7 +1598,8 @@
   }
   #timelineFilmstrip {
     position: absolute;
-    inset: 0;
+    inset: 0 auto 0 0;
+    width: 100%;
     z-index: 0;
     display: grid;
     grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -1609,6 +1610,7 @@
   #timelineTrack.timeline-refreshing #timelineFilmstrip { opacity: .72; }
   #timelineFilmstrip canvas {
     display: block;
+    object-fit: cover;
     width: 100%;
     height: 100%;
     border-right: 1px solid rgba(0,0,0,.25);
@@ -1674,13 +1676,6 @@
     transform: translate(-50%, -50%);
   }
   .timeline-handle:hover { background: var(--color-brand-strong); }
-  #timelineTrack.timeline-refitting .timeline-handle,
-  #timelineTrack.timeline-refitting #timelineSelected,
-  #timelineTrack.timeline-refitting #timelinePlayhead {
-    transition-property: left, width;
-    transition-duration: 220ms;
-    transition-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
-  }
   .timeline-labels {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
@@ -2329,10 +2324,7 @@
     #pageSelectionMarker.recording,
     .sheet-layer,
     #editorSettingsScroll [role="tabpanel"] { animation: none !important; }
-    #timelineFilmstrip,
-    #timelineTrack.timeline-refitting .timeline-handle,
-    #timelineTrack.timeline-refitting #timelineSelected,
-    #timelineTrack.timeline-refitting #timelinePlayhead { transition-duration: 0.01ms !important; }
+    #timelineFilmstrip { transition-duration: 0.01ms !important; }
   }
 
   @media (max-width: 540px) {
@@ -3423,6 +3415,18 @@
         viewStart = Math.max(0, viewStart);
         viewEnd = Math.min(clipDuration, Math.max(viewEnd, viewStart + targetSpan));
         return calculateTimelineViewport(viewStart, viewEnd, clipDuration);
+      }
+      function interpolateTimelineViewport(from, to, progress) {
+        if (progress <= 0) return from;
+        if (progress >= 1) return to;
+        const ease = progress * progress * (3 - 2 * progress);
+        const span = from.end - from.start;
+        const relativeChange = (to.end - to.start - span) / span;
+        const travel = relativeChange === 0 ? ease : Math.expm1(Math.log1p(relativeChange) * ease) / relativeChange;
+        return {
+          start: from.start + (to.start - from.start) * travel,
+          end: from.end + (to.end - from.end) * travel
+        };
       }
       function calculateTimelinePosition(time, viewStart, viewEnd) {
         const duration = Math.max(1e-3, Number(viewEnd) - Number(viewStart));
@@ -5443,7 +5447,7 @@
         const EDITOR_VIEWPORT_MOTION_MS = 260;
         const EDITOR_VIEWPORT_EASING = "cubic-bezier(0.33, 1, 0.68, 1)";
         const EDITOR_BACKGROUND_RESUME_DELAY_MS = 320;
-        const TIMELINE_VIEWPORT_MOTION_MS = 220;
+        const TIMELINE_VIEWPORT_MOTION_MS = 420;
         const TIMELINE_THUMBNAIL_REFRESH_DELAY_MS = 1e3;
         const UI_SAFE_MARGIN = 14;
         const frameCompositor = createFrameCompositor();
@@ -5468,11 +5472,11 @@
           timelineThumbnailToken: 0,
           timelineThumbnailJob: null,
           timelineThumbnailRefreshTimer: 0,
-          timelineThumbnails: null,
+          timelineThumbnailRange: null,
           timelineAnalysis: null,
           timelineViewStart: 0,
           timelineViewEnd: 0,
-          timelineViewportTimer: 0,
+          timelineViewportRaf: 0,
           timelineSettleToken: 0,
           timelineResumePlayback: false,
           recording: null,
@@ -6566,7 +6570,7 @@
         }
         function releaseTimelineThumbnails() {
           cancelTimelineThumbnailRefresh();
-          state.timelineThumbnails = null;
+          state.timelineThumbnailRange = null;
           state.timelineAnalysis = null;
           if (!el.timelineFilmstrip) return;
           el.timelineFilmstrip.replaceChildren();
@@ -6582,6 +6586,8 @@
         }
         function scheduleTimelineThumbnailRefresh(clip, view) {
           cancelTimelineThumbnailRefresh();
+          const range = state.timelineThumbnailRange;
+          if (range && range.start === view.start && range.end === view.end) return;
           state.timelineThumbnailRefreshTimer = window.setTimeout(() => {
             state.timelineThumbnailRefreshTimer = 0;
             if (state.clip !== clip) return;
@@ -6815,11 +6821,8 @@
             }
             if (controller.signal.aborted || state.timelineThumbnailJob !== job) throw new CancelledError();
             el.timelineFilmstrip.replaceChildren(...canvases);
-            state.timelineThumbnails = Object.freeze({
-              canvases: Object.freeze(canvases),
-              range,
-              ready: true
-            });
+            state.timelineThumbnailRange = range;
+            positionTimelineFilmstrip();
             if (captureAnalysis || !state.timelineAnalysis) {
               state.timelineAnalysis = calculateTimelineThumbnailAnalysis(images);
             }
@@ -6938,9 +6941,7 @@
           clearEditorViewportAnimation();
           cancelEditorPreviewRender();
           stopTrimPreview();
-          clearTimeout(state.timelineViewportTimer);
-          state.timelineViewportTimer = 0;
-          el.timelineTrack?.classList.remove("timeline-refitting");
+          stopTimelineRefit();
           releaseTimelineThumbnails();
           const clip = state.clip;
           if (clip?.attachments) {
@@ -7723,15 +7724,6 @@
           const minGap = Math.min(0.1, duration / 2);
           state.trimStart = clamp(Number(state.trimStart) || 0, 0, Math.max(0, duration - minGap));
           state.trimEnd = clamp(Number(state.trimEnd) || duration, state.trimStart + minGap, duration);
-          const view = calculateTimelineViewport(state.timelineViewStart, state.timelineViewEnd, duration);
-          state.timelineViewStart = view.start;
-          state.timelineViewEnd = view.end;
-          const startPct = clamp(calculateTimelinePosition(state.trimStart, view.start, view.end), 0, 1) * 100;
-          const endPct = clamp(calculateTimelinePosition(state.trimEnd, view.start, view.end), 0, 1) * 100;
-          el.timelineStartHandle.style.left = `${startPct}%`;
-          el.timelineEndHandle.style.left = `${endPct}%`;
-          el.timelineSelected.style.left = `${startPct}%`;
-          el.timelineSelected.style.width = `${Math.max(0, endPct - startPct)}%`;
           el.trimStartValue.textContent = formatTime(state.trimStart);
           el.trimEndValue.textContent = formatTime(state.trimEnd);
           el.trimSummary.textContent = `${(state.trimEnd - state.trimStart).toFixed(2)} 秒`;
@@ -7742,6 +7734,24 @@
               debugLog("updateTrimUi", error);
             }
           }
+          renderTimelineViewport();
+        }
+        function positionTimelineFilmstrip() {
+          const range = state.timelineThumbnailRange;
+          if (!range) return;
+          const span = state.timelineViewEnd - state.timelineViewStart;
+          el.timelineFilmstrip.style.left = `${100 * (range.start - state.timelineViewStart) / span}%`;
+          el.timelineFilmstrip.style.width = `${100 * (range.end - range.start) / span}%`;
+        }
+        function renderTimelineViewport() {
+          const view = calculateTimelineViewport(state.timelineViewStart, state.timelineViewEnd, state.clip.duration);
+          const startPct = clamp(calculateTimelinePosition(state.trimStart, view.start, view.end), 0, 1) * 100;
+          const endPct = clamp(calculateTimelinePosition(state.trimEnd, view.start, view.end), 0, 1) * 100;
+          el.timelineStartHandle.style.left = `${startPct}%`;
+          el.timelineEndHandle.style.left = `${endPct}%`;
+          el.timelineSelected.style.left = `${startPct}%`;
+          el.timelineSelected.style.width = `${Math.max(0, endPct - startPct)}%`;
+          positionTimelineFilmstrip();
           updateTimelinePlayhead();
         }
         function timelineTimeFromClientX(clientX) {
@@ -7759,25 +7769,25 @@
         function refitTimelineToSelection() {
           if (!state.clip) return;
           const next = calculateTimelineSelectionViewport(state.trimStart, state.trimEnd, state.clip.duration);
-          const changed = Math.abs(next.start - state.timelineViewStart) > 5e-4 || Math.abs(next.end - state.timelineViewEnd) > 5e-4;
-          if (changed) {
-            el.timelineTrack.classList.add("timeline-refitting");
-            void el.timelineTrack.offsetWidth;
-            state.timelineViewStart = next.start;
-            state.timelineViewEnd = next.end;
-            updateTrimUi();
-            clearTimeout(state.timelineViewportTimer);
-            state.timelineViewportTimer = window.setTimeout(() => {
-              state.timelineViewportTimer = 0;
-              el.timelineTrack.classList.remove("timeline-refitting");
-            }, TIMELINE_VIEWPORT_MOTION_MS);
-          }
+          const from = { start: state.timelineViewStart, end: state.timelineViewEnd };
+          stopTimelineRefit();
           scheduleTimelineThumbnailRefresh(state.clip, next);
+          const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+          const changed = Math.abs(next.start - from.start) > 5e-4 || Math.abs(next.end - from.end) > 5e-4;
+          const began = performance.now();
+          function step(now) {
+            const progress = !changed || reduced.matches || el.panel.classList.contains("hidden") ? 1 : Math.min(1, (now - began) / TIMELINE_VIEWPORT_MOTION_MS);
+            const view = interpolateTimelineViewport(from, next, progress);
+            state.timelineViewStart = view.start;
+            state.timelineViewEnd = view.end;
+            renderTimelineViewport();
+            state.timelineViewportRaf = progress < 1 ? requestAnimationFrame(step) : 0;
+          }
+          step(began);
         }
-        function settleTimelineRefit() {
-          clearTimeout(state.timelineViewportTimer);
-          state.timelineViewportTimer = 0;
-          el.timelineTrack?.classList.remove("timeline-refitting");
+        function stopTimelineRefit() {
+          if (state.timelineViewportRaf) cancelAnimationFrame(state.timelineViewportRaf);
+          state.timelineViewportRaf = 0;
         }
         function showTimelineHandlePreview(time) {
           if (!state.clip || !el.scrubVideo) return;
@@ -7907,7 +7917,8 @@
         }
         function handleTimelinePointerDown(event) {
           if (event.button !== 0 || state.mode !== "edit" || !state.clip) return;
-          settleTimelineRefit();
+          const interruptedRefit = Boolean(state.timelineViewportRaf);
+          stopTimelineRefit();
           state.timelineResumePlayback = isTrimPreviewPlaying();
           stopTrimPreview();
           cancelTimelinePreview();
@@ -7920,6 +7931,7 @@
           const handleType = event.target?.dataset?.timelineHandle;
           if (handleType === "start" || handleType === "end") cancelTimelineThumbnailRefresh();
           const view = calculateTimelineViewport(state.timelineViewStart, state.timelineViewEnd, state.clip.duration);
+          if (interruptedRefit && !handleType) scheduleTimelineThumbnailRefresh(state.clip, view);
           const handleRect = handleType === "start" || handleType === "end" ? event.target.getBoundingClientRect() : null;
           const pointerOffsetX = handleRect ? event.clientX - (handleRect.left + handleRect.width / 2) : 0;
           const type = handleType === "start" || handleType === "end" ? handleType : "playhead";
@@ -7967,7 +7979,11 @@
             hideTimelineHandlePreview();
           }
           updateTrimUi();
-          if (drag.type === "start" || drag.type === "end") refitTimelineToSelection();
+          if (drag.type === "start" || drag.type === "end") {
+            const boundary = drag.type === "start" ? state.trimStart : state.trimEnd;
+            if (boundary !== drag.anchorTime) refitTimelineToSelection();
+            else scheduleTimelineThumbnailRefresh(state.clip, drag.view);
+          }
           updateEstimatedFileSize();
         }
         function loopPreviewSettingsKey() {
@@ -9870,6 +9886,7 @@
         window.addEventListener("beforeunload", () => {
           discardEditorBackgroundIntent();
           clearEditorViewportAnimation();
+          stopTimelineRefit();
           if (state.viewportSyncRaf) cancelAnimationFrame(state.viewportSyncRaf);
           if (state.panelLayoutRaf) cancelAnimationFrame(state.panelLayoutRaf);
           cancelEditorPreviewRender();

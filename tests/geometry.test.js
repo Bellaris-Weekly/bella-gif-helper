@@ -10,6 +10,7 @@ const {
   calculateTimelineDragTime,
   calculateTimelinePosition,
   calculateTimelineSelectionViewport,
+  interpolateTimelineViewport,
   calculateTimelineTime,
   calculateTimelineViewport,
   calculateViewportTransitionTransform,
@@ -140,6 +141,23 @@ test('selection context stays inside the clip and shifts at source boundaries', 
   assert.ok(Math.abs(atEnd.start - 56.64) < 1e-12);
   assert.equal(atEnd.end, 60);
   assert.deepEqual(calculateTimelineSelectionViewport(0, 60, 60), { start: 0, end: 60 });
+});
+
+test('timeline refit scales proportionally and keeps both selected edges visible', () => {
+  const full = { start: 0, end: 60 };
+  const fitted = calculateTimelineSelectionViewport(53, 54, 60);
+  const midway = interpolateTimelineViewport(full, fitted, 0.5);
+  const middleSpan = Math.sqrt(60 * (fitted.end - fitted.start));
+  assert.ok(Math.abs(midway.end - midway.start - middleSpan) < 1e-10);
+  for (let i = 0; i <= 20; i++) {
+    const view = interpolateTimelineViewport(full, fitted, i / 20);
+    assert.ok(view.start >= 0 && view.start <= 53);
+    assert.ok(view.end >= 54 && view.end <= 60);
+  }
+  assert.deepEqual(interpolateTimelineViewport(full, fitted, 1), fitted);
+  assert.deepEqual(interpolateTimelineViewport(fitted, full, 0), fitted);
+  assert.deepEqual(interpolateTimelineViewport({ start: 2, end: 4 }, { start: 3, end: 5 }, 0.5),
+    { start: 2.5, end: 4.5 });
 });
 
 test('outward handle dragging is linear at the scale captured on pointer down', () => {

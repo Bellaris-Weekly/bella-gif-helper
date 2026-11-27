@@ -25,6 +25,7 @@ const exportNames = [
   'calculateTimelinePlaybackTarget',
   'calculateTimelinePosition',
   'calculateTimelineSelectionViewport',
+  'interpolateTimelineViewport',
   'calculateTimelineTime',
   'calculateTimelineViewport',
   'calculateViewportTransitionTransform',

@@ -193,6 +193,20 @@ const { startPageBridge } = require('./page-bridge.js');
     return calculateTimelineViewport(viewStart, viewEnd, clipDuration);
   }
 
+  // 与 bella-live-clip 的 fitView 相同：倍率按比例变化，两边界按同一进度移动。
+  function interpolateTimelineViewport(from, to, progress) {
+    if (progress <= 0) return from;
+    if (progress >= 1) return to;
+    const ease = progress * progress * (3 - 2 * progress);
+    const span = from.end - from.start;
+    const relativeChange = ((to.end - to.start) - span) / span;
+    const travel = relativeChange === 0 ? ease : Math.expm1(Math.log1p(relativeChange) * ease) / relativeChange;
+    return {
+      start: from.start + (to.start - from.start) * travel,
+      end: from.end + (to.end - from.end) * travel,
+    };
+  }
+
   function calculateTimelinePosition(time, viewStart, viewEnd) {
     const duration = Math.max(0.001, Number(viewEnd) - Number(viewStart));
     return (Number(time) - Number(viewStart)) / duration;
@@ -2336,7 +2350,7 @@ const { startPageBridge } = require('./page-bridge.js');
   const EDITOR_VIEWPORT_MOTION_MS = 260;
   const EDITOR_VIEWPORT_EASING = 'cubic-bezier(0.33, 1, 0.68, 1)';
   const EDITOR_BACKGROUND_RESUME_DELAY_MS = 320;
-  const TIMELINE_VIEWPORT_MOTION_MS = 220;
+  const TIMELINE_VIEWPORT_MOTION_MS = 420;
   const TIMELINE_THUMBNAIL_REFRESH_DELAY_MS = 1_000;
   const UI_SAFE_MARGIN = 14;
   const frameCompositor = createFrameCompositor();
@@ -2361,11 +2375,11 @@ const { startPageBridge } = require('./page-bridge.js');
     timelineThumbnailToken: 0,
     timelineThumbnailJob: null,
     timelineThumbnailRefreshTimer: 0,
-    timelineThumbnails: null,
+    timelineThumbnailRange: null,
     timelineAnalysis: null,
     timelineViewStart: 0,
     timelineViewEnd: 0,
-    timelineViewportTimer: 0,
+    timelineViewportRaf: 0,
     timelineSettleToken: 0,
     timelineResumePlayback: false,
     recording: null,
@@ -3564,7 +3578,7 @@ const { startPageBridge } = require('./page-bridge.js');
 
   function releaseTimelineThumbnails() {
     cancelTimelineThumbnailRefresh();
-    state.timelineThumbnails = null;
+    state.timelineThumbnailRange = null;
     state.timelineAnalysis = null;
     if (!el.timelineFilmstrip) return;
     el.timelineFilmstrip.replaceChildren();
@@ -3582,6 +3596,8 @@ const { startPageBridge } = require('./page-bridge.js');
 
   function scheduleTimelineThumbnailRefresh(clip, view) {
     cancelTimelineThumbnailRefresh();
+    const range = state.timelineThumbnailRange;
+    if (range && range.start === view.start && range.end === view.end) return;
     state.timelineThumbnailRefreshTimer = window.setTimeout(() => {
       state.timelineThumbnailRefreshTimer = 0;
       if (state.clip !== clip) return;
@@ -3808,11 +3824,8 @@ const { startPageBridge } = require('./page-bridge.js');
       }
       if (controller.signal.aborted || state.timelineThumbnailJob !== job) throw new CancelledError();
       el.timelineFilmstrip.replaceChildren(...canvases);
-      state.timelineThumbnails = Object.freeze({
-        canvases: Object.freeze(canvases),
-        range,
-        ready: true,
-      });
+      state.timelineThumbnailRange = range;
+      positionTimelineFilmstrip();
       if (captureAnalysis || !state.timelineAnalysis) {
         state.timelineAnalysis = calculateTimelineThumbnailAnalysis(images);
       }
@@ -3936,9 +3949,7 @@ const { startPageBridge } = require('./page-bridge.js');
     clearEditorViewportAnimation();
     cancelEditorPreviewRender();
     stopTrimPreview();
-    clearTimeout(state.timelineViewportTimer);
-    state.timelineViewportTimer = 0;
-    el.timelineTrack?.classList.remove('timeline-refitting');
+    stopTimelineRefit();
     releaseTimelineThumbnails();
     const clip = state.clip;
     if (clip?.attachments) {
@@ -4767,15 +4778,6 @@ const { startPageBridge } = require('./page-bridge.js');
     state.trimStart = clamp(Number(state.trimStart) || 0, 0, Math.max(0, duration - minGap));
     state.trimEnd = clamp(Number(state.trimEnd) || duration, state.trimStart + minGap, duration);
 
-    const view = calculateTimelineViewport(state.timelineViewStart, state.timelineViewEnd, duration);
-    state.timelineViewStart = view.start;
-    state.timelineViewEnd = view.end;
-    const startPct = clamp(calculateTimelinePosition(state.trimStart, view.start, view.end), 0, 1) * 100;
-    const endPct = clamp(calculateTimelinePosition(state.trimEnd, view.start, view.end), 0, 1) * 100;
-    el.timelineStartHandle.style.left = `${startPct}%`;
-    el.timelineEndHandle.style.left = `${endPct}%`;
-    el.timelineSelected.style.left = `${startPct}%`;
-    el.timelineSelected.style.width = `${Math.max(0, endPct - startPct)}%`;
     el.trimStartValue.textContent = formatTime(state.trimStart);
     el.trimEndValue.textContent = formatTime(state.trimEnd);
     el.trimSummary.textContent = `${(state.trimEnd - state.trimStart).toFixed(2)} 秒`;
@@ -4783,6 +4785,26 @@ const { startPageBridge } = require('./page-bridge.js');
     if (seekTarget !== null && Number.isFinite(seekTarget)) {
       try { el.clipVideo.currentTime = clamp(seekTarget, 0, duration); } catch (error) { debugLog('updateTrimUi', error); }
     }
+    renderTimelineViewport();
+  }
+
+  function positionTimelineFilmstrip() {
+    const range = state.timelineThumbnailRange;
+    if (!range) return;
+    const span = state.timelineViewEnd - state.timelineViewStart;
+    el.timelineFilmstrip.style.left = `${100 * (range.start - state.timelineViewStart) / span}%`;
+    el.timelineFilmstrip.style.width = `${100 * (range.end - range.start) / span}%`;
+  }
+
+  function renderTimelineViewport() {
+    const view = calculateTimelineViewport(state.timelineViewStart, state.timelineViewEnd, state.clip.duration);
+    const startPct = clamp(calculateTimelinePosition(state.trimStart, view.start, view.end), 0, 1) * 100;
+    const endPct = clamp(calculateTimelinePosition(state.trimEnd, view.start, view.end), 0, 1) * 100;
+    el.timelineStartHandle.style.left = `${startPct}%`;
+    el.timelineEndHandle.style.left = `${endPct}%`;
+    el.timelineSelected.style.left = `${startPct}%`;
+    el.timelineSelected.style.width = `${Math.max(0, endPct - startPct)}%`;
+    positionTimelineFilmstrip();
     updateTimelinePlayhead();
   }
 
@@ -4802,27 +4824,27 @@ const { startPageBridge } = require('./page-bridge.js');
   function refitTimelineToSelection() {
     if (!state.clip) return;
     const next = calculateTimelineSelectionViewport(state.trimStart, state.trimEnd, state.clip.duration);
-    const changed = Math.abs(next.start - state.timelineViewStart) > 0.0005
-      || Math.abs(next.end - state.timelineViewEnd) > 0.0005;
-    if (changed) {
-      el.timelineTrack.classList.add('timeline-refitting');
-      void el.timelineTrack.offsetWidth;
-      state.timelineViewStart = next.start;
-      state.timelineViewEnd = next.end;
-      updateTrimUi();
-      clearTimeout(state.timelineViewportTimer);
-      state.timelineViewportTimer = window.setTimeout(() => {
-        state.timelineViewportTimer = 0;
-        el.timelineTrack.classList.remove('timeline-refitting');
-      }, TIMELINE_VIEWPORT_MOTION_MS);
-    }
+    const from = { start: state.timelineViewStart, end: state.timelineViewEnd };
+    stopTimelineRefit();
     scheduleTimelineThumbnailRefresh(state.clip, next);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const changed = Math.abs(next.start - from.start) > 0.0005 || Math.abs(next.end - from.end) > 0.0005;
+    const began = performance.now();
+    function step(now) {
+      const progress = !changed || reduced.matches || el.panel.classList.contains('hidden')
+        ? 1 : Math.min(1, (now - began) / TIMELINE_VIEWPORT_MOTION_MS);
+      const view = interpolateTimelineViewport(from, next, progress);
+      state.timelineViewStart = view.start;
+      state.timelineViewEnd = view.end;
+      renderTimelineViewport();
+      state.timelineViewportRaf = progress < 1 ? requestAnimationFrame(step) : 0;
+    }
+    step(began);
   }
 
-  function settleTimelineRefit() {
-    clearTimeout(state.timelineViewportTimer);
-    state.timelineViewportTimer = 0;
-    el.timelineTrack?.classList.remove('timeline-refitting');
+  function stopTimelineRefit() {
+    if (state.timelineViewportRaf) cancelAnimationFrame(state.timelineViewportRaf);
+    state.timelineViewportRaf = 0;
   }
 
   function showTimelineHandlePreview(time) {
@@ -4947,7 +4969,8 @@ const { startPageBridge } = require('./page-bridge.js');
 
   function handleTimelinePointerDown(event) {
     if (event.button !== 0 || state.mode !== 'edit' || !state.clip) return;
-    settleTimelineRefit();
+    const interruptedRefit = Boolean(state.timelineViewportRaf);
+    stopTimelineRefit();
     state.timelineResumePlayback = isTrimPreviewPlaying();
     stopTrimPreview();
     cancelTimelinePreview();
@@ -4956,6 +4979,7 @@ const { startPageBridge } = require('./page-bridge.js');
     const handleType = event.target?.dataset?.timelineHandle;
     if (handleType === 'start' || handleType === 'end') cancelTimelineThumbnailRefresh();
     const view = calculateTimelineViewport(state.timelineViewStart, state.timelineViewEnd, state.clip.duration);
+    if (interruptedRefit && !handleType) scheduleTimelineThumbnailRefresh(state.clip, view);
     const handleRect = handleType === 'start' || handleType === 'end'
       ? event.target.getBoundingClientRect()
       : null;
@@ -5004,7 +5028,11 @@ const { startPageBridge } = require('./page-bridge.js');
       hideTimelineHandlePreview();
     }
     updateTrimUi();
-    if (drag.type === 'start' || drag.type === 'end') refitTimelineToSelection();
+    if (drag.type === 'start' || drag.type === 'end') {
+      const boundary = drag.type === 'start' ? state.trimStart : state.trimEnd;
+      if (boundary !== drag.anchorTime) refitTimelineToSelection();
+      else scheduleTimelineThumbnailRefresh(state.clip, drag.view);
+    }
     updateEstimatedFileSize();
   }
 
@@ -7011,6 +7039,7 @@ const { startPageBridge } = require('./page-bridge.js');
   window.addEventListener('beforeunload', () => {
     discardEditorBackgroundIntent();
     clearEditorViewportAnimation();
+    stopTimelineRefit();
     if (state.viewportSyncRaf) cancelAnimationFrame(state.viewportSyncRaf);
     if (state.panelLayoutRaf) cancelAnimationFrame(state.panelLayoutRaf);
     cancelEditorPreviewRender();
