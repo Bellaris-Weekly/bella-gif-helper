@@ -463,3 +463,56 @@ test('收集器隔离音频与第二播放器，并在框选模式释放媒体�
   assert.equal(collector.getSnapshot({ currentSrc: firstUrl }).sourceStart, 1);
   collector.dispose();
 });
+
+test('createLiveFrameClient 淘汰已断开的 iframe 引用并不再向其发消息', () => {
+  const vm = require('node:vm');
+  const mainSource = fs.readFileSync(require.resolve('../src/main.js'), 'utf8');
+  const start = mainSource.indexOf('  function createLiveFrameClient(');
+  const end = mainSource.indexOf('\n  class CancelledError', start);
+  assert.ok(start > 0 && end > start);
+  const section = mainSource.slice(start, end);
+
+  const listeners = new Map();
+  const posted = [];
+  const frameWindow = { postMessage(msg, origin) { posted.push({ msg, origin }); } };
+  const frame = { contentWindow: frameWindow, isConnected: true };
+  const doc = { querySelectorAll: (sel) => (sel === 'iframe' ? (frame.isConnected ? [frame] : []) : []) };
+  const context = {
+    location: { origin: 'https://live.bilibili.com' },
+    document: doc,
+    window: {
+      addEventListener: (type, fn) => listeners.set(type, fn),
+      removeEventListener: (type) => listeners.delete(type),
+      setTimeout,
+      clearTimeout,
+    },
+    LIVE_FRAME_CHANNEL: 'bella-gif-helper-live-frame-v1',
+    initialLiveCaptureMode: 'rewind',
+    isLiveFrameMessage,
+    debugLog() {},
+  };
+  vm.runInNewContext(`${section}\nthis.createLiveFrameClient = createLiveFrameClient;`, context);
+
+  const client = context.createLiveFrameClient();
+  const onMessage = listeners.get('message');
+  onMessage({
+    origin: 'https://live.bilibili.com',
+    source: frameWindow,
+    data: {
+      channel: 'bella-gif-helper-live-frame-v1',
+      version: 1,
+      kind: 'ready',
+      frameId: 'f1',
+      roomId: '123',
+      video: { videoWidth: 1280, videoHeight: 720 },
+    },
+  });
+  assert.equal(client.getVideos().length, 1);
+
+  frame.isConnected = false;
+  posted.length = 0;
+  assert.equal(client.getVideos().length, 0);
+  client.setEnabled(false);
+  assert.equal(posted.length, 0);
+  client.dispose();
+});

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         贝报 GIF 助手
 // @namespace    https://www.bk0717.com/
-// @version      1.6.12
+// @version      1.6.13
 // @description  B站直播回溯、视频框选录制与 GIF 编辑
 // @author       贝极星周报
 // @homepageURL  https://github.com/Bellaris-Weekly/bella-gif-helper
@@ -78,7 +78,7 @@
   var define_SCRIPT_METADATA_default;
   var init_define_SCRIPT_METADATA = __esm({
     "<define:__SCRIPT_METADATA__>"() {
-      define_SCRIPT_METADATA_default = { version: "1.6.12", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
+      define_SCRIPT_METADATA_default = { version: "1.6.13", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
     }
   });
 
@@ -584,7 +584,7 @@
           (event) => {
             if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
             if ([event.target, ...event.composedPath?.() || []].some(
-              (target2) => ["INPUT", "TEXTAREA", "SELECT"].includes(target2?.tagName) || target2?.isContentEditable
+              (target2) => ["INPUT", "TEXTAREA", "SELECT"].includes(target2?.tagName) || target2?.isContentEditable || target2?.getAttribute?.("role") === "combobox"
             ))
               return;
             if (!sameShortcut(event, record.shortcut) || conflicts(record.shortcut)) return;
@@ -5215,7 +5215,9 @@
           try {
             await session.start();
           } catch (error) {
-            throw session.error;
+            if (recording === session) recording = null;
+            session.destroy?.();
+            throw session.error || error;
           }
           return {
             recordingId: session.id,
@@ -5425,10 +5427,16 @@
             }
           }
         };
+        const prunePeers = () => {
+          for (const [source, peer] of peers) {
+            if (!peer.frame?.isConnected) peers.delete(source);
+          }
+        };
         window.addEventListener("message", handleMessage);
         pingDocumentFrames();
         return {
           getVideos() {
+            prunePeers();
             return [...peers.values()].filter((peer) => peer.frame?.isConnected && peer.video?.videoWidth > 0 && peer.video?.videoHeight > 0).map((peer) => peer.proxy);
           },
           getVideoDescriptor(video) {
@@ -5458,6 +5466,7 @@
           },
           setEnabled(nextEnabled) {
             enabled = Boolean(nextEnabled);
+            prunePeers();
             for (const source of peers.keys()) post(source, { action: "set-enabled", enabled });
             pingDocumentFrames();
           },
@@ -7621,6 +7630,7 @@
             stopReason: "",
             error: null
           };
+          state.recording = recording;
           state.busy = true;
           setStatus("正在连接活动直播播放器……");
           try {
@@ -7632,6 +7642,7 @@
               maxSeconds: MAX_RECORD_SECONDS
             });
             if (!result) throw new Error("活动直播播放器未响应。");
+            if (state.recording !== recording) return;
             recording.snapshot.sourceStart = Number(result.sourceStart) || 0;
             recording.captureWidth = Number(result.captureWidth) || recording.captureWidth;
             recording.captureHeight = Number(result.captureHeight) || recording.captureHeight;
@@ -7639,6 +7650,8 @@
             recording.liveIdentity = result.liveIdentity || recording.liveIdentity;
             beginRecordingSession(recording, { maxTimer: true });
           } catch (error) {
+            void liveMediaCollector.stopRecording(video, { reason: "error" }).catch(() => {
+            });
             abortRecordingSession(error);
           }
         }
@@ -10166,8 +10179,12 @@
           if (button?.dataset?.textId) selectTextLayer(button.dataset.textId);
         });
         [el.captionText, el.fontScale, el.textColor, el.strokeColor, el.strokeScale].forEach((input) => {
-          input.addEventListener("input", updateActiveTextLayerFromControls);
-          input.addEventListener("change", updateActiveTextLayerFromControls);
+          if (input.tagName === "SELECT") {
+            input.addEventListener("change", updateActiveTextLayerFromControls);
+          } else {
+            input.addEventListener("input", updateActiveTextLayerFromControls);
+            input.addEventListener("change", updateActiveTextLayerFromControls);
+          }
         });
         el.textColorSwatches.forEach((button) => {
           button.addEventListener("click", () => {
@@ -10200,8 +10217,14 @@
         el.newRecordingBtn.addEventListener("click", handleNewRecording);
         el.generateBtn.addEventListener("click", generateGif);
         el.cancelExportBtn.addEventListener("click", cancelExport);
-        $$(".export-input").forEach((input) => input.addEventListener("input", handleExportInputChange));
-        $$(".export-input").forEach((input) => input.addEventListener("change", handleExportInputChange));
+        $$(".export-input").forEach((input) => {
+          if (input.tagName === "SELECT") {
+            input.addEventListener("change", handleExportInputChange);
+          } else {
+            input.addEventListener("input", handleExportInputChange);
+            input.addEventListener("change", handleExportInputChange);
+          }
+        });
         document.addEventListener("visibilitychange", updateLoopPreviewClock);
         document.addEventListener("keydown", handleGlobalShortcutKeyDown, true);
         document.addEventListener("keydown", (event) => {

@@ -1728,7 +1728,9 @@ const { startPageBridge } = require('./page-bridge.js');
       try {
         await session.start();
       } catch (error) {
-        throw session.error;
+        if (recording === session) recording = null;
+        session.destroy?.();
+        throw session.error || error;
       }
       return {
         recordingId: session.id,
@@ -1950,10 +1952,17 @@ const { startPageBridge } = require('./page-bridge.js');
       }
     };
 
+    const prunePeers = () => {
+      for (const [source, peer] of peers) {
+        if (!peer.frame?.isConnected) peers.delete(source);
+      }
+    };
+
     window.addEventListener('message', handleMessage);
     pingDocumentFrames();
     return {
       getVideos() {
+        prunePeers();
         return [...peers.values()]
           .filter((peer) => peer.frame?.isConnected && peer.video?.videoWidth > 0 && peer.video?.videoHeight > 0)
           .map((peer) => peer.proxy);
@@ -1985,6 +1994,7 @@ const { startPageBridge } = require('./page-bridge.js');
       },
       setEnabled(nextEnabled) {
         enabled = Boolean(nextEnabled);
+        prunePeers();
         for (const source of peers.keys()) post(source, { action: 'set-enabled', enabled });
         pingDocumentFrames();
       },
@@ -4280,6 +4290,7 @@ const { startPageBridge } = require('./page-bridge.js');
       error: null,
     };
 
+    state.recording = recording;
     state.busy = true;
     setStatus('正在连接活动直播播放器……');
     try {
@@ -4291,6 +4302,7 @@ const { startPageBridge } = require('./page-bridge.js');
         maxSeconds: MAX_RECORD_SECONDS,
       });
       if (!result) throw new Error('活动直播播放器未响应。');
+      if (state.recording !== recording) return;
       recording.snapshot.sourceStart = Number(result.sourceStart) || 0;
       recording.captureWidth = Number(result.captureWidth) || recording.captureWidth;
       recording.captureHeight = Number(result.captureHeight) || recording.captureHeight;
@@ -4298,6 +4310,7 @@ const { startPageBridge } = require('./page-bridge.js');
       recording.liveIdentity = result.liveIdentity || recording.liveIdentity;
       beginRecordingSession(recording, { maxTimer: true });
     } catch (error) {
+      void liveMediaCollector.stopRecording(video, { reason: 'error' }).catch(() => { });
       abortRecordingSession(error);
     }
   }
@@ -6939,8 +6952,12 @@ const { startPageBridge } = require('./page-bridge.js');
     if (button?.dataset?.textId) selectTextLayer(button.dataset.textId);
   });
   [el.captionText, el.fontScale, el.textColor, el.strokeColor, el.strokeScale].forEach((input) => {
-    input.addEventListener('input', updateActiveTextLayerFromControls);
-    input.addEventListener('change', updateActiveTextLayerFromControls);
+    if (input.tagName === 'SELECT') {
+      input.addEventListener('change', updateActiveTextLayerFromControls);
+    } else {
+      input.addEventListener('input', updateActiveTextLayerFromControls);
+      input.addEventListener('change', updateActiveTextLayerFromControls);
+    }
   });
   el.textColorSwatches.forEach((button) => {
     button.addEventListener('click', () => {
@@ -6974,8 +6991,14 @@ const { startPageBridge } = require('./page-bridge.js');
   el.newRecordingBtn.addEventListener('click', handleNewRecording);
   el.generateBtn.addEventListener('click', generateGif);
   el.cancelExportBtn.addEventListener('click', cancelExport);
-  $$('.export-input').forEach((input) => input.addEventListener('input', handleExportInputChange));
-  $$('.export-input').forEach((input) => input.addEventListener('change', handleExportInputChange));
+  $$('.export-input').forEach((input) => {
+    if (input.tagName === 'SELECT') {
+      input.addEventListener('change', handleExportInputChange);
+    } else {
+      input.addEventListener('input', handleExportInputChange);
+      input.addEventListener('change', handleExportInputChange);
+    }
+  });
 
   document.addEventListener('visibilitychange', updateLoopPreviewClock);
   document.addEventListener('keydown', handleGlobalShortcutKeyDown, true);

@@ -120,6 +120,9 @@ test('typing, recording, IME and holding the key do not capture', async t => {
   const editing = f.document.createElement('span');
   Object.defineProperty(editing, 'isContentEditable', {value: true});
   f.document.body.append(editing); f.press('KeyP', editing);
+  const combobox = f.document.createElement('button');
+  combobox.setAttribute('role', 'combobox');
+  f.document.body.append(combobox); f.press('KeyP', combobox);
   f.press('KeyP', f.document.body, {repeat: true});
   f.press('KeyP', f.document.body, {isComposing: true});
   f.press('KeyP', f.document.body, {keyCode: 229});
