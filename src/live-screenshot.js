@@ -22,29 +22,42 @@ function captureVideoPng(video, rootDocument, crop = null) {
   return new Promise((resolve, reject) => {
     const fullWidth = video.videoWidth;
     const fullHeight = video.videoHeight;
-    const sx = crop ? Math.round(crop.x * fullWidth) : 0;
-    const sy = crop ? Math.round(crop.y * fullHeight) : 0;
+    const sx = crop ? Math.min(fullWidth - 1, Math.max(0, Math.round(crop.x * fullWidth))) : 0;
+    const sy = crop ? Math.min(fullHeight - 1, Math.max(0, Math.round(crop.y * fullHeight))) : 0;
     const sw = crop ? Math.max(1, Math.min(fullWidth - sx, Math.round(crop.w * fullWidth))) : fullWidth;
     const sh = crop ? Math.max(1, Math.min(fullHeight - sy, Math.round(crop.h * fullHeight))) : fullHeight;
     const canvas = rootDocument.createElement('canvas');
     canvas.width = sw;
     canvas.height = sh;
     const context = canvas.getContext('2d', { alpha: false });
-    if (!context) throw new Error('截图失败，请重试');
-    if (crop) context.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
-    else context.drawImage(video, 0, 0, sw, sh);
-    canvas.toBlob((blob) => {
+    if (!context) {
       canvas.width = canvas.height = 0;
-      if (blob) resolve(blob);
-      else reject(new Error('截图失败，请重试'));
-    }, 'image/png');
+      throw new Error('截图失败，请重试');
+    }
+    try {
+      if (crop) context.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+      else context.drawImage(video, 0, 0, sw, sh);
+      canvas.toBlob((blob) => {
+        canvas.width = canvas.height = 0;
+        if (blob) resolve(blob);
+        else reject(new Error('截图失败，请重试'));
+      }, 'image/png');
+    } catch (error) {
+      canvas.width = canvas.height = 0;
+      throw error;
+    }
   });
 }
 
 function formatScreenshotFileName(date, identity) {
   const pad = (value, length = 2) => String(value).padStart(length, '0');
   const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}_${pad(date.getMilliseconds(), 3)}`;
-  const source = String(identity.videoId || identity.streamerName || identity.roomId || '直播间').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
+  const raw = String(identity.videoId || identity.streamerName || identity.roomId || '直播间');
+  const source = raw
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^[_.]+|[_.]+$/g, '') || '直播间';
   return `${source}_${stamp}.png`;
 }
 

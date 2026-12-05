@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         贝报 GIF 助手
 // @namespace    https://www.bk0717.com/
-// @version      1.6.9
+// @version      1.6.10
 // @description  B站直播回溯、视频框选录制与 GIF 编辑
 // @author       贝极星周报
 // @homepageURL  https://github.com/Bellaris-Weekly/bella-gif-helper
@@ -78,7 +78,7 @@
   var define_SCRIPT_METADATA_default;
   var init_define_SCRIPT_METADATA = __esm({
     "<define:__SCRIPT_METADATA__>"() {
-      define_SCRIPT_METADATA_default = { version: "1.6.9", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
+      define_SCRIPT_METADATA_default = { version: "1.6.10", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
     }
   });
 
@@ -206,28 +206,37 @@
         return new Promise((resolve, reject) => {
           const fullWidth = video.videoWidth;
           const fullHeight = video.videoHeight;
-          const sx = crop ? Math.round(crop.x * fullWidth) : 0;
-          const sy = crop ? Math.round(crop.y * fullHeight) : 0;
+          const sx = crop ? Math.min(fullWidth - 1, Math.max(0, Math.round(crop.x * fullWidth))) : 0;
+          const sy = crop ? Math.min(fullHeight - 1, Math.max(0, Math.round(crop.y * fullHeight))) : 0;
           const sw = crop ? Math.max(1, Math.min(fullWidth - sx, Math.round(crop.w * fullWidth))) : fullWidth;
           const sh = crop ? Math.max(1, Math.min(fullHeight - sy, Math.round(crop.h * fullHeight))) : fullHeight;
           const canvas = rootDocument.createElement("canvas");
           canvas.width = sw;
           canvas.height = sh;
           const context = canvas.getContext("2d", { alpha: false });
-          if (!context) throw new Error("截图失败，请重试");
-          if (crop) context.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
-          else context.drawImage(video, 0, 0, sw, sh);
-          canvas.toBlob((blob) => {
+          if (!context) {
             canvas.width = canvas.height = 0;
-            if (blob) resolve(blob);
-            else reject(new Error("截图失败，请重试"));
-          }, "image/png");
+            throw new Error("截图失败，请重试");
+          }
+          try {
+            if (crop) context.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+            else context.drawImage(video, 0, 0, sw, sh);
+            canvas.toBlob((blob) => {
+              canvas.width = canvas.height = 0;
+              if (blob) resolve(blob);
+              else reject(new Error("截图失败，请重试"));
+            }, "image/png");
+          } catch (error) {
+            canvas.width = canvas.height = 0;
+            throw error;
+          }
         });
       }
       function formatScreenshotFileName(date, identity) {
         const pad = (value, length = 2) => String(value).padStart(length, "0");
         const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}_${pad(date.getMilliseconds(), 3)}`;
-        const source = String(identity.videoId || identity.streamerName || identity.roomId || "直播间").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_");
+        const raw = String(identity.videoId || identity.streamerName || identity.roomId || "直播间");
+        const source = raw.replace(/[\u0000-\u001f<>:"/\\|?*]+/g, "_").replace(/\s+/g, "_").replace(/_+/g, "_").replace(/^[_.]+|[_.]+$/g, "") || "直播间";
         return `${source}_${stamp}.png`;
       }
       function installLiveScreenshot({ rootDocument, selectVideo, getIdentity, download }) {
@@ -965,6 +974,9 @@
     --color-success: #1e8a57;
     --color-danger: #d43d37;
     --color-danger-hover: #bf3530;
+    --color-danger-soft: rgba(212, 61, 55, .12);
+    --color-recording: #ff514a;
+    --avatar-image: url('https://i0.hdslb.com/bfs/garb/item/70de4619ce5e8a7b5bbe5c4124aa69353d8102e4.png');
     --color-focus: rgba(var(--color-brand-rgb), .60);
     --color-stage: #121316;
     --radius-panel: 18px;
@@ -1008,6 +1020,7 @@
     --color-success: #7ed7a6;
     --color-danger: #ff9a95;
     --color-danger-hover: #ffb0ab;
+    --color-danger-soft: rgba(255, 154, 149, .16);
     --shadow-control: 0 1px 3px rgba(0, 0, 0, .36);
   }
   * { box-sizing: border-box; }
@@ -1037,7 +1050,7 @@
     border: 0;
     border-radius: 16px;
     overflow: hidden;
-    background-image: url('https://i0.hdslb.com/bfs/garb/item/70de4619ce5e8a7b5bbe5c4124aa69353d8102e4.png');
+    background-image: var(--avatar-image);
     background-color: #fff;
     background-position: center;
     background-size: cover;
@@ -1051,7 +1064,7 @@
   #launcher:hover { transform: translateY(-2px); filter: brightness(1.04); }
   #launcher.dragging { cursor: grabbing; transition: none; transform: none !important; }
   #launcher.recording {
-    outline: 3px solid #ff514a;
+    outline: 3px solid var(--color-recording);
     outline-offset: 2px;
     animation: launcherPulse 1.25s ease-in-out infinite;
   }
@@ -1064,7 +1077,7 @@
     height: 10px;
     border: 2px solid #fff;
     border-radius: 50%;
-    background: #ff514a;
+    background: var(--color-recording);
     box-shadow: 0 1px 5px rgba(0,0,0,.45);
   }
   @keyframes launcherPulse {
@@ -1188,7 +1201,7 @@
     width: 22px;
     height: 22px;
     border-radius: 7px;
-    background: #fff url('https://i0.hdslb.com/bfs/garb/item/70de4619ce5e8a7b5bbe5c4124aa69353d8102e4.png') center / cover no-repeat;
+    background: #fff var(--avatar-image) center / cover no-repeat;
     box-shadow: 0 0 0 1px var(--color-border);
   }
   .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; font-size: 14px; }
@@ -1709,7 +1722,7 @@
     color: var(--color-brand-text);
   }
   .preview-playback-info[data-direction="error"] #previewDirection {
-    background: rgba(212, 61, 55, .12);
+    background: var(--color-danger-soft);
     color: var(--color-danger);
   }
   #previewCycleTime:empty { display: none; }
@@ -1757,16 +1770,6 @@
     border-radius: 50%;
     background: var(--color-brand);
     vertical-align: middle;
-  }
-  .group-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    min-height: 26px;
-    color: var(--color-text);
-    font-size: 12px;
-    font-weight: 650;
   }
   .setting-row {
     display: grid;
@@ -1851,11 +1854,8 @@
     background: var(--color-surface-solid);
     box-shadow: 0 0 0 2px var(--color-focus);
   }
-  .size-estimate { display: none; }
-
   /* 文字图层 */
   .text-group #textEditor { display: grid; gap: 6px; }
-  .text-group #textEditor.hidden { display: none !important; }
   .range-control {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 34px;
@@ -1989,7 +1989,7 @@
     line-height: 1;
   }
   .text-tab-delete:hover {
-    background: rgba(212, 61, 55, .12);
+    background: var(--color-danger-soft);
     color: var(--color-danger);
   }
   .text-tab.active {
@@ -2080,7 +2080,7 @@
     line-height: 1.45;
   }
   #status.success { background: rgba(30, 138, 87, .10); color: var(--color-success); }
-  #status.error { background: rgba(212, 61, 55, .10); color: var(--color-danger); }
+  #status.error { background: var(--color-danger-soft); color: var(--color-danger); }
   .progress-wrap {
     height: 6px;
     overflow: hidden;
@@ -2182,7 +2182,7 @@
     margin: 0;
     padding: 7px 10px;
     border-radius: var(--radius-control);
-    background: rgba(212, 61, 55, .10);
+    background: var(--color-danger-soft);
     color: var(--color-danger);
     font-size: 12px;
   }
@@ -2201,7 +2201,7 @@
     user-select: none;
   }
   #pageSelectionMarker.recording {
-    border-color: #ff514a;
+    border-color: var(--color-recording);
     background: rgba(255,81,74,.035);
     cursor: default;
     pointer-events: none;
@@ -2383,7 +2383,7 @@
   // src/ui/panel.html
   var require_panel2 = __commonJS({
     "src/ui/panel.html"(exports, module) {
-      module.exports = '<button id="launcher" title="框选视频制作 GIF" aria-label="贝报GIF助手"></button>\n\n<section id="panel" class="hidden" aria-label="__SCRIPT_NAME__">\n  <div class="header">\n    <div class="title-row">\n      <span class="title-avatar" aria-hidden="true"></span>\n      <div class="title">贝报GIF助手</div>\n      <button id="versionBtn" type="button"></button>\n    </div>\n    <div class="header-actions">\n      <button id="feedbackBtn" class="icon-btn hidden" type="button" title="反馈" aria-label="反馈" aria-haspopup="dialog">\n        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.2 3.6c-.3.3-.8 0-.8-.4V16h0a1 1 0 0 1-1-1z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M8.5 8.8h7M8.5 11.8h4.5"/></svg>\n      </button>\n      <button id="settingsBtn" class="icon-btn" type="button" title="设置" aria-label="设置" aria-haspopup="dialog">\n        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M10.3 3.6a1.7 1.7 0 0 1 3.4 0l.1.6a1.7 1.7 0 0 0 2.5 1l.5-.3a1.7 1.7 0 0 1 2.4 2.4l-.3.5a1.7 1.7 0 0 0 1 2.5l.6.1a1.7 1.7 0 0 1 0 3.4l-.6.1a1.7 1.7 0 0 0-1 2.5l.3.5a1.7 1.7 0 0 1-2.4 2.4l-.5-.3a1.7 1.7 0 0 0-2.5 1l-.1.6a1.7 1.7 0 0 1-3.4 0l-.1-.6a1.7 1.7 0 0 0-2.5-1l-.5.3a1.7 1.7 0 0 1-2.4-2.4l.3-.5a1.7 1.7 0 0 0-1-2.5l-.6-.1a1.7 1.7 0 0 1 0-3.4l.6-.1a1.7 1.7 0 0 0 1-2.5l-.3-.5a1.7 1.7 0 0 1 2.4-2.4l.5.3a1.7 1.7 0 0 0 2.5-1z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>\n      </button>\n      <button id="closeBtn" class="icon-btn" type="button" title="关闭" aria-label="关闭">\n        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>\n      </button>\n    </div>\n  </div>\n\n  <div class="body">\n    <div id="editStage" class="hidden">\n      <div class="workspace">\n        <div class="preview-toolbar">\n          <div class="aspect-switch segmented" role="group" aria-label="裁剪比例">\n            <button id="aspectFreeBtn" class="segmented-option edit-lockable" type="button" aria-pressed="true">自由</button>\n            <button id="aspectSquareBtn" class="segmented-option edit-lockable" type="button" aria-pressed="false">1:1</button>\n          </div>\n          <div id="previewPlaybackInfo" class="preview-playback-info hidden" aria-label="往返预览进度">\n            <span id="previewDirection">待预览</span>\n            <span id="previewCycleTime"></span>\n          </div>\n          <button id="editorScreenshotBtn" class="toolbar-btn edit-lockable" type="button" title="截取当前帧（裁剪区域，原始分辨率 PNG）" aria-label="截图">\n            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 5l1.5-2h5L16 5h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M12 8a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9z"/></svg>\n          </button>\n        </div>\n        <div id="editorPreviewWrap">\n          <div id="editorMotionLayer">\n            <video id="clipVideo" muted playsinline preload="auto"></video>\n            <video id="scrubVideo" muted playsinline preload="auto" aria-hidden="true"></video>\n            <canvas id="previewCanvas" aria-hidden="true"></canvas>\n            <div id="editorOverlay">\n              <div id="editorBoundary"></div>\n              <div id="editorCropBox">\n                <span id="cropSizeBadge" aria-hidden="true">-- × --</span>\n                <i class="crop-handle" data-resize="n"></i>\n                <i class="crop-handle" data-resize="s"></i>\n                <i class="crop-handle" data-resize="e"></i>\n                <i class="crop-handle" data-resize="w"></i>\n                <i class="crop-handle" data-resize="nw"></i>\n                <i class="crop-handle" data-resize="ne"></i>\n                <i class="crop-handle" data-resize="sw"></i>\n                <i class="crop-handle" data-resize="se"></i>\n              </div>\n            </div>\n            <div id="captionLayer"></div>\n          </div>\n        </div>\n\n        <div class="trim-block">\n          <button id="previewTrimBtn" class="play-btn edit-lockable" type="button" data-state="paused" aria-label="播放或暂停预览" title="播放 / 暂停预览"></button>\n          <div class="timeline-col">\n            <div id="timelineTrack" class="edit-lockable" aria-label="片段剪辑时间轴">\n              <div class="timeline-clip" aria-hidden="true">\n                <div id="timelineFilmstrip"></div>\n                <div id="timelineRail"></div>\n                <div id="timelineSelected"></div>\n              </div>\n              <div id="timelinePlayhead"></div>\n              <button id="timelineStartHandle" class="timeline-handle" type="button" data-timeline-handle="start" title="拖动设置起点" aria-label="起点"></button>\n              <button id="timelineEndHandle" class="timeline-handle" type="button" data-timeline-handle="end" title="拖动设置终点" aria-label="终点"></button>\n            </div>\n            <div class="timeline-labels">\n              <span id="trimStartValue">00:00.000</span>\n              <span id="trimSummary">1.00 秒</span>\n              <span id="trimEndValue">00:01.000</span>\n            </div>\n          </div>\n        </div>\n      </div>\n\n      <div id="editorSettingsScroll">\n        <div class="settings-tabs segmented wide" role="tablist" aria-label="编辑选项">\n          <button id="settingsTabExport" class="segmented-option" type="button" role="tab" aria-selected="true" aria-controls="settingsPanelExport">导出</button>\n          <button id="settingsTabEffects" class="segmented-option" type="button" role="tab" aria-selected="false" aria-controls="settingsPanelEffects">效果</button>\n          <button id="settingsTabText" class="segmented-option" type="button" role="tab" aria-selected="false" aria-controls="settingsPanelText">文字</button>\n        </div>\n        <section id="settingsPanelExport" class="settings-group" role="tabpanel" aria-labelledby="settingsTabExport">\n          <div class="setting-row">\n            <label id="resolutionLabel" for="resolutionButton">尺寸</label>\n            <select id="resolutionSelect" class="edit-lockable export-input" hidden></select>\n            <button id="resolutionButton" class="picker-trigger edit-lockable" type="button" role="combobox" aria-labelledby="resolutionLabel" aria-controls="resolutionMenu" aria-expanded="false">--</button>\n          </div>\n          <div class="setting-row">\n            <label for="fpsSelect">帧率</label>\n            <select id="fpsSelect" class="edit-lockable export-input" data-segmented>\n              <option value="8">8</option>\n              <option value="10">10</option>\n              <option value="12" selected>12</option>\n              <option value="15">15</option>\n              <option value="20">20</option>\n            </select>\n          </div>\n          <div class="setting-row">\n            <label for="qualitySelect">画质</label>\n            <select id="qualitySelect" class="edit-lockable export-input" data-segmented>\n              <option value="nai" title="误差扩散抖动 + 无损优化">高</option>\n              <option value="bei" title="轻度有损压缩" selected>中</option>\n              <option value="ran" title="更高压缩强度">低</option>\n            </select>\n          </div>\n          <span id="estimatedSize" class="size-estimate">预计 --</span>\n        </section>\n        <section id="settingsPanelEffects" class="settings-group hidden" role="tabpanel" aria-labelledby="settingsTabEffects">\n          <div class="setting-row">\n            <label for="speedSelect">速度</label>\n            <select id="speedSelect" class="edit-lockable export-input" data-segmented>\n              <option value="0.75">0.75×</option>\n              <option value="1" selected>1×</option>\n              <option value="1.25">1.25×</option>\n              <option value="1.5">1.5×</option>\n            </select>\n          </div>\n          <div class="setting-row">\n            <label for="loopModeSelect">循环</label>\n            <select id="loopModeSelect" class="edit-lockable export-input" data-segmented>\n              <option value="none" selected>无</option>\n              <option value="pingpong">往返</option>\n              <option value="crossfade">淡入淡出</option>\n            </select>\n          </div>\n          <div class="setting-row">\n            <label for="cornerRadiusSelect">圆角</label>\n            <select id="cornerRadiusSelect" class="edit-lockable export-input" data-segmented>\n              <option value="0" selected>无</option>\n              <option value="0.04">4%</option>\n              <option value="0.08">8%</option>\n              <option value="0.12">12%</option>\n              <option value="0.16">16%</option>\n              <option value="0.24">24%</option>\n            </select>\n          </div>\n        </section>\n        <section id="settingsPanelText" class="settings-group text-group hidden" role="tabpanel" aria-labelledby="settingsTabText">\n          <div class="text-toolbar">\n            <div id="textLayerTabs" class="text-tabs"></div>\n            <button id="addTextBtn" class="small-btn edit-lockable" type="button">＋ 添加</button>\n          </div>\n          <div id="textEditorEmpty" class="text-empty">添加后可在画面上拖动文字。</div>\n          <div id="textEditor" class="hidden">\n            <textarea id="captionText" class="edit-lockable export-input" maxlength="120" rows="2" placeholder="输入文字"></textarea>\n            <div class="setting-row">\n              <label for="fontScale">大小</label>\n              <div class="range-control">\n                <input id="fontScale" class="edit-lockable export-input" type="range" min="0.035" max="0.30" step="0.005" value="0.09">\n                <span id="fontScaleValue">9%</span>\n              </div>\n            </div>\n            <div class="setting-row">\n              <label for="textColor">颜色</label>\n              <div class="color-row">\n                <button type="button" class="color-swatch edit-lockable" data-text-color="#ffffff" style="--swatch-color: #ffffff" aria-label="文字颜色 白色" aria-pressed="false" title="白色"></button>\n                <button type="button" class="color-swatch edit-lockable" data-text-color="#db7d74" style="--swatch-color: #db7d74" aria-label="文字颜色 #db7d74" aria-pressed="false" title="#db7d74"></button>\n                <button type="button" class="color-swatch edit-lockable" data-text-color="#576690" style="--swatch-color: #576690" aria-label="文字颜色 #576690" aria-pressed="false" title="#576690"></button>\n                <button type="button" class="color-swatch edit-lockable" data-text-color="#e799b0" style="--swatch-color: #e799b0" aria-label="文字颜色 #e799b0" aria-pressed="false" title="#e799b0"></button>\n                <button id="textColor" class="color-trigger edit-lockable export-input custom-color" type="button" value="#ffffff" title="自定义文字颜色" aria-label="自定义文字颜色" aria-haspopup="dialog" aria-controls="colorPicker" aria-expanded="false"></button>\n              </div>\n            </div>\n            <div class="setting-row">\n              <label for="strokeScale">描边</label>\n              <div class="stroke-control">\n                <select id="strokeScale" class="edit-lockable export-input" data-segmented>\n                  <option value="0.08">细</option>\n                  <option value="0.14" selected>标准</option>\n                  <option value="0.2">粗</option>\n                </select>\n                <button id="strokeColor" class="color-trigger edit-lockable export-input" type="button" value="#ffffff" title="描边颜色" aria-label="描边颜色" aria-haspopup="dialog" aria-controls="colorPicker" aria-expanded="false"></button>\n              </div>\n            </div>\n          </div>\n        </section>\n      </div>\n\n      <div class="dock">\n        <div id="status" class="hidden" role="status" aria-live="polite"></div>\n        <div id="progressWrap" class="progress-wrap hidden" role="progressbar" aria-label="GIF 导出进度" aria-valuemin="0" aria-valuemax="100"><div id="progress"></div></div>\n        <div id="mainActions" class="action-dock">\n          <button id="newRecordingBtn" class="btn secondary edit-lockable" type="button">重新录制</button>\n          <button id="generateBtn" class="btn primary edit-lockable" type="button"><span>导出 GIF</span><small id="actionEstimate">预计 --</small></button>\n        </div>\n        <div id="cancelExportWrap" class="action-dock one hidden">\n          <button id="cancelExportBtn" class="btn danger" type="button">取消导出</button>\n        </div>\n      </div>\n    </div>\n\n    <div id="settingsSheet" class="sheet-layer hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">\n      <div class="sheet">\n        <div class="sheet-head">\n          <button id="settingsCloseBtn" class="icon-btn" type="button" title="返回编辑" aria-label="返回编辑">\n            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5L8 12l6.5 6.5"/></svg>\n          </button>\n          <h2 id="settingsTitle">设置</h2>\n        </div>\n        <div class="sheet-body">\n          <section class="sheet-card">\n            <label class="sheet-label" for="themeSelect">外观</label>\n            <select id="themeSelect" data-segmented>\n              <option value="system" selected>系统</option>\n              <option value="light">浅色</option>\n              <option value="dark">深色</option>\n            </select>\n          </section>\n          <section class="sheet-card">\n            <div class="sheet-row">\n              <div class="sheet-row-text">\n                <label class="sheet-label" for="shortcutInput">启动快捷键</label>\n              </div>\n              <input id="shortcutInput" class="shortcut-input" type="text" readonly title="点击后按下新快捷键" value="Ctrl+Z">\n            </div>\n            <div class="sheet-row">\n              <label class="sheet-label" for="screenshotShortcutInput">截图快捷键</label>\n              <input id="screenshotShortcutInput" class="shortcut-input" type="text" readonly value="P">\n            </div>\n          </section>\n          <section id="liveModeSwitch" class="sheet-card hidden" role="group" aria-labelledby="liveModeLabel">\n            <div class="sheet-label" id="liveModeLabel">直播剪辑方式</div>\n            <div class="segmented wide">\n              <button id="liveRewindModeBtn" type="button" class="segmented-option edit-lockable" aria-pressed="true">回溯</button>\n              <button id="liveForwardModeBtn" type="button" class="segmented-option edit-lockable" aria-pressed="false">录制</button>\n            </div>\n            <div class="sheet-hint">回溯可剪辑此前 60 秒。切到录制会清空缓存。</div>\n          </section>\n        </div>\n      </div>\n    </div>\n\n    <form id="feedbackSheet" class="sheet-layer hidden" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle" novalidate>\n      <div class="sheet">\n        <div class="sheet-head">\n          <button id="feedbackCloseBtn" class="icon-btn" type="button" title="返回编辑" aria-label="返回编辑">\n            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5L8 12l6.5 6.5"/></svg>\n          </button>\n          <h2 id="feedbackTitle">反馈</h2>\n        </div>\n        <div class="sheet-body">\n          <div class="segmented wide" role="group" aria-label="反馈类型">\n            <button type="button" class="segmented-option" data-feedback-kind="issue" aria-pressed="true">问题反馈</button>\n            <button type="button" class="segmented-option" data-feedback-kind="suggestion" aria-pressed="false">功能建议</button>\n          </div>\n          <div class="feedback-field">\n            <label for="feedbackText"><span id="feedbackFieldLabel">遇到了什么问题</span><span id="feedbackCounter" class="counter">0/2000</span></label>\n            <textarea id="feedbackText" rows="7" maxlength="2000"></textarea>\n          </div>\n          <p id="feedbackError" class="inline-error hidden" role="alert"></p>\n          <button id="feedbackSubmitBtn" class="btn primary" type="submit" disabled>发送问题反馈</button>\n        </div>\n      </div>\n    </form>\n  </div>\n  <div id="resolutionMenu" class="picker-popup" role="listbox" aria-labelledby="resolutionLabel" hidden></div>\n  <div id="colorPicker" class="picker-popup color-picker" role="dialog" aria-label="颜色" hidden>\n    <div class="color-code-row">\n      <span class="color-preview" aria-hidden="true"></span>\n      <label for="colorHex">HEX</label>\n      <input id="colorHex" type="text" maxlength="7" spellcheck="false" autocomplete="off">\n    </div>\n    <label class="color-channel">R<input type="range" min="0" max="255" aria-label="红色"><output></output></label>\n    <label class="color-channel">G<input type="range" min="0" max="255" aria-label="绿色"><output></output></label>\n    <label class="color-channel">B<input type="range" min="0" max="255" aria-label="蓝色"><output></output></label>\n  </div>\n  <span class="panel-resize-handle" data-panel-resize="n" role="button" aria-label="调整窗口上边缘" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="s" role="button" aria-label="调整窗口下边缘" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="e" role="button" aria-label="调整窗口右边缘" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="w" role="button" aria-label="调整窗口左边缘" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="nw" role="button" aria-label="调整窗口左上角" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="ne" role="button" aria-label="调整窗口右上角" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="sw" role="button" aria-label="调整窗口左下角" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="se" role="button" aria-label="调整窗口右下角" tabindex="0"></span>\n</section>\n\n<div id="pageSelectionMarker" class="hidden">\n  <i class="page-resize-handle" data-resize="n"></i>\n  <i class="page-resize-handle" data-resize="s"></i>\n  <i class="page-resize-handle" data-resize="e"></i>\n  <i class="page-resize-handle" data-resize="w"></i>\n  <i class="page-resize-handle" data-resize="nw"></i>\n  <i class="page-resize-handle" data-resize="ne"></i>\n  <i class="page-resize-handle" data-resize="sw"></i>\n  <i class="page-resize-handle" data-resize="se"></i>\n</div>\n\n<div id="selectionToolbar" class="hidden">\n  <button id="selectionRecordBtn" type="button">● 录制</button>\n  <span id="selectionTimer" class="hidden">00:00.0</span>\n  <button id="selectionReselectBtn" type="button">重选</button>\n  <button id="selectionClearBtn" type="button" title="清除选区" aria-label="清除选区">✕</button>\n</div>\n\n<div id="pageSelectOverlay" class="hidden">\n  <div id="pageSelectBoundary"></div>\n  <div id="pageSelectBox"></div>\n  <div class="page-select-hint">拖动框选要录制的画面 · Esc 取消</div>\n  <button id="pageSelectCancel" type="button">取消</button>\n</div>\n\n<div id="toast" class="hidden"></div>\n';
+      module.exports = '<button id="launcher" title="框选视频制作 GIF" aria-label="贝报GIF助手"></button>\n\n<section id="panel" class="hidden" aria-label="__SCRIPT_NAME__">\n  <div class="header">\n    <div class="title-row">\n      <span class="title-avatar" aria-hidden="true"></span>\n      <div class="title">贝报GIF助手</div>\n      <button id="versionBtn" type="button"></button>\n    </div>\n    <div class="header-actions">\n      <button id="feedbackBtn" class="icon-btn hidden" type="button" title="反馈" aria-label="反馈" aria-haspopup="dialog">\n        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.2 3.6c-.3.3-.8 0-.8-.4V16h0a1 1 0 0 1-1-1z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M8.5 8.8h7M8.5 11.8h4.5"/></svg>\n      </button>\n      <button id="settingsBtn" class="icon-btn" type="button" title="设置" aria-label="设置" aria-haspopup="dialog">\n        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M10.3 3.6a1.7 1.7 0 0 1 3.4 0l.1.6a1.7 1.7 0 0 0 2.5 1l.5-.3a1.7 1.7 0 0 1 2.4 2.4l-.3.5a1.7 1.7 0 0 0 1 2.5l.6.1a1.7 1.7 0 0 1 0 3.4l-.6.1a1.7 1.7 0 0 0-1 2.5l.3.5a1.7 1.7 0 0 1-2.4 2.4l-.5-.3a1.7 1.7 0 0 0-2.5 1l-.1.6a1.7 1.7 0 0 1-3.4 0l-.1-.6a1.7 1.7 0 0 0-2.5-1l-.5.3a1.7 1.7 0 0 1-2.4-2.4l.3-.5a1.7 1.7 0 0 0-1-2.5l-.6-.1a1.7 1.7 0 0 1 0-3.4l.6-.1a1.7 1.7 0 0 0 1-2.5l-.3-.5a1.7 1.7 0 0 1 2.4-2.4l.5.3a1.7 1.7 0 0 0 2.5-1z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>\n      </button>\n      <button id="closeBtn" class="icon-btn" type="button" title="关闭" aria-label="关闭">\n        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>\n      </button>\n    </div>\n  </div>\n\n  <div class="body">\n    <div id="editStage" class="hidden">\n      <div class="workspace">\n        <div class="preview-toolbar">\n          <div class="aspect-switch segmented" role="group" aria-label="裁剪比例">\n            <button id="aspectFreeBtn" class="segmented-option edit-lockable" type="button" aria-pressed="true">自由</button>\n            <button id="aspectSquareBtn" class="segmented-option edit-lockable" type="button" aria-pressed="false">1:1</button>\n          </div>\n          <div id="previewPlaybackInfo" class="preview-playback-info hidden" aria-label="往返预览进度">\n            <span id="previewDirection">待预览</span>\n            <span id="previewCycleTime"></span>\n          </div>\n          <button id="editorScreenshotBtn" class="toolbar-btn edit-lockable" type="button" title="截取当前帧（裁剪区域，原始分辨率 PNG）" aria-label="截图">\n            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 5l1.5-2h5L16 5h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z M12 8a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9z"/></svg>\n          </button>\n        </div>\n        <div id="editorPreviewWrap">\n          <div id="editorMotionLayer">\n            <video id="clipVideo" muted playsinline preload="auto"></video>\n            <video id="scrubVideo" muted playsinline preload="auto" aria-hidden="true"></video>\n            <canvas id="previewCanvas" aria-hidden="true"></canvas>\n            <div id="editorOverlay">\n              <div id="editorBoundary"></div>\n              <div id="editorCropBox">\n                <span id="cropSizeBadge" aria-hidden="true">-- × --</span>\n                <i class="crop-handle" data-resize="n"></i>\n                <i class="crop-handle" data-resize="s"></i>\n                <i class="crop-handle" data-resize="e"></i>\n                <i class="crop-handle" data-resize="w"></i>\n                <i class="crop-handle" data-resize="nw"></i>\n                <i class="crop-handle" data-resize="ne"></i>\n                <i class="crop-handle" data-resize="sw"></i>\n                <i class="crop-handle" data-resize="se"></i>\n              </div>\n            </div>\n            <div id="captionLayer"></div>\n          </div>\n        </div>\n\n        <div class="trim-block">\n          <button id="previewTrimBtn" class="play-btn edit-lockable" type="button" data-state="paused" aria-label="播放或暂停预览" title="播放 / 暂停预览"></button>\n          <div class="timeline-col">\n            <div id="timelineTrack" class="edit-lockable" aria-label="片段剪辑时间轴">\n              <div class="timeline-clip" aria-hidden="true">\n                <div id="timelineFilmstrip"></div>\n                <div id="timelineRail"></div>\n                <div id="timelineSelected"></div>\n              </div>\n              <div id="timelinePlayhead"></div>\n              <button id="timelineStartHandle" class="timeline-handle" type="button" data-timeline-handle="start" title="拖动设置起点" aria-label="起点"></button>\n              <button id="timelineEndHandle" class="timeline-handle" type="button" data-timeline-handle="end" title="拖动设置终点" aria-label="终点"></button>\n            </div>\n            <div class="timeline-labels">\n              <span id="trimStartValue">00:00.000</span>\n              <span id="trimSummary">1.00 秒</span>\n              <span id="trimEndValue">00:01.000</span>\n            </div>\n          </div>\n        </div>\n      </div>\n\n      <div id="editorSettingsScroll">\n        <div class="settings-tabs segmented wide" role="tablist" aria-label="编辑选项">\n          <button id="settingsTabExport" class="segmented-option" type="button" role="tab" aria-selected="true" aria-controls="settingsPanelExport">导出</button>\n          <button id="settingsTabEffects" class="segmented-option" type="button" role="tab" aria-selected="false" aria-controls="settingsPanelEffects">效果</button>\n          <button id="settingsTabText" class="segmented-option" type="button" role="tab" aria-selected="false" aria-controls="settingsPanelText">文字</button>\n        </div>\n        <section id="settingsPanelExport" class="settings-group" role="tabpanel" aria-labelledby="settingsTabExport">\n          <div class="setting-row">\n            <label id="resolutionLabel" for="resolutionButton">尺寸</label>\n            <select id="resolutionSelect" class="edit-lockable export-input" hidden></select>\n            <button id="resolutionButton" class="picker-trigger edit-lockable" type="button" role="combobox" aria-labelledby="resolutionLabel" aria-controls="resolutionMenu" aria-expanded="false">--</button>\n          </div>\n          <div class="setting-row">\n            <label for="fpsSelect">帧率</label>\n            <select id="fpsSelect" class="edit-lockable export-input" data-segmented>\n              <option value="8">8</option>\n              <option value="10">10</option>\n              <option value="12" selected>12</option>\n              <option value="15">15</option>\n              <option value="20">20</option>\n            </select>\n          </div>\n          <div class="setting-row">\n            <label for="qualitySelect">画质</label>\n            <select id="qualitySelect" class="edit-lockable export-input" data-segmented>\n              <option value="nai" title="误差扩散抖动 + 无损优化">高</option>\n              <option value="bei" title="轻度有损压缩" selected>中</option>\n              <option value="ran" title="更高压缩强度">低</option>\n            </select>\n          </div>\n        </section>\n        <section id="settingsPanelEffects" class="settings-group hidden" role="tabpanel" aria-labelledby="settingsTabEffects">\n          <div class="setting-row">\n            <label for="speedSelect">速度</label>\n            <select id="speedSelect" class="edit-lockable export-input" data-segmented>\n              <option value="0.75">0.75×</option>\n              <option value="1" selected>1×</option>\n              <option value="1.25">1.25×</option>\n              <option value="1.5">1.5×</option>\n            </select>\n          </div>\n          <div class="setting-row">\n            <label for="loopModeSelect">循环</label>\n            <select id="loopModeSelect" class="edit-lockable export-input" data-segmented>\n              <option value="none" selected>无</option>\n              <option value="pingpong">往返</option>\n              <option value="crossfade">淡入淡出</option>\n            </select>\n          </div>\n          <div class="setting-row">\n            <label for="cornerRadiusSelect">圆角</label>\n            <select id="cornerRadiusSelect" class="edit-lockable export-input" data-segmented>\n              <option value="0" selected>无</option>\n              <option value="0.04">4%</option>\n              <option value="0.08">8%</option>\n              <option value="0.12">12%</option>\n              <option value="0.16">16%</option>\n              <option value="0.24">24%</option>\n            </select>\n          </div>\n        </section>\n        <section id="settingsPanelText" class="settings-group text-group hidden" role="tabpanel" aria-labelledby="settingsTabText">\n          <div class="text-toolbar">\n            <div id="textLayerTabs" class="text-tabs"></div>\n            <button id="addTextBtn" class="small-btn edit-lockable" type="button">＋ 添加</button>\n          </div>\n          <div id="textEditorEmpty" class="text-empty">添加后可在画面上拖动文字。</div>\n          <div id="textEditor" class="hidden">\n            <textarea id="captionText" class="edit-lockable export-input" maxlength="120" rows="2" placeholder="输入文字"></textarea>\n            <div class="setting-row">\n              <label for="fontScale">大小</label>\n              <div class="range-control">\n                <input id="fontScale" class="edit-lockable export-input" type="range" min="0.035" max="0.30" step="0.005" value="0.09">\n                <span id="fontScaleValue">9%</span>\n              </div>\n            </div>\n            <div class="setting-row">\n              <label for="textColor">颜色</label>\n              <div class="color-row">\n                <button type="button" class="color-swatch edit-lockable" data-text-color="#ffffff" style="--swatch-color: #ffffff" aria-label="文字颜色 白色" aria-pressed="false" title="白色"></button>\n                <button type="button" class="color-swatch edit-lockable" data-text-color="#db7d74" style="--swatch-color: #db7d74" aria-label="文字颜色 #db7d74" aria-pressed="false" title="#db7d74"></button>\n                <button type="button" class="color-swatch edit-lockable" data-text-color="#576690" style="--swatch-color: #576690" aria-label="文字颜色 #576690" aria-pressed="false" title="#576690"></button>\n                <button type="button" class="color-swatch edit-lockable" data-text-color="#e799b0" style="--swatch-color: #e799b0" aria-label="文字颜色 #e799b0" aria-pressed="false" title="#e799b0"></button>\n                <button id="textColor" class="color-trigger edit-lockable export-input custom-color" type="button" value="#ffffff" title="自定义文字颜色" aria-label="自定义文字颜色" aria-haspopup="dialog" aria-controls="colorPicker" aria-expanded="false"></button>\n              </div>\n            </div>\n            <div class="setting-row">\n              <label for="strokeScale">描边</label>\n              <div class="stroke-control">\n                <select id="strokeScale" class="edit-lockable export-input" data-segmented>\n                  <option value="0.08">细</option>\n                  <option value="0.14" selected>标准</option>\n                  <option value="0.2">粗</option>\n                </select>\n                <button id="strokeColor" class="color-trigger edit-lockable export-input" type="button" value="#ffffff" title="描边颜色" aria-label="描边颜色" aria-haspopup="dialog" aria-controls="colorPicker" aria-expanded="false"></button>\n              </div>\n            </div>\n          </div>\n        </section>\n      </div>\n\n      <div class="dock">\n        <div id="status" class="hidden" role="status" aria-live="polite"></div>\n        <div id="progressWrap" class="progress-wrap hidden" role="progressbar" aria-label="GIF 导出进度" aria-valuemin="0" aria-valuemax="100"><div id="progress"></div></div>\n        <div id="mainActions" class="action-dock">\n          <button id="newRecordingBtn" class="btn secondary edit-lockable" type="button">重新录制</button>\n          <button id="generateBtn" class="btn primary edit-lockable" type="button"><span>导出 GIF</span><small id="actionEstimate">预计 --</small></button>\n        </div>\n        <div id="cancelExportWrap" class="action-dock one hidden">\n          <button id="cancelExportBtn" class="btn danger" type="button">取消导出</button>\n        </div>\n      </div>\n    </div>\n\n    <div id="settingsSheet" class="sheet-layer hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">\n      <div class="sheet">\n        <div class="sheet-head">\n          <button id="settingsCloseBtn" class="icon-btn" type="button" title="返回编辑" aria-label="返回编辑">\n            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5L8 12l6.5 6.5"/></svg>\n          </button>\n          <h2 id="settingsTitle">设置</h2>\n        </div>\n        <div class="sheet-body">\n          <section class="sheet-card">\n            <label class="sheet-label" for="themeSelect">外观</label>\n            <select id="themeSelect" data-segmented>\n              <option value="system" selected>系统</option>\n              <option value="light">浅色</option>\n              <option value="dark">深色</option>\n            </select>\n          </section>\n          <section class="sheet-card">\n            <div class="sheet-row">\n              <div class="sheet-row-text">\n                <label class="sheet-label" for="shortcutInput">启动快捷键</label>\n              </div>\n              <input id="shortcutInput" class="shortcut-input" type="text" readonly title="点击后按下新快捷键" value="Ctrl+Z">\n            </div>\n            <div class="sheet-row">\n              <label class="sheet-label" for="screenshotShortcutInput">截图快捷键</label>\n              <input id="screenshotShortcutInput" class="shortcut-input" type="text" readonly value="P">\n            </div>\n          </section>\n          <section id="liveModeSwitch" class="sheet-card hidden" role="group" aria-labelledby="liveModeLabel">\n            <div class="sheet-label" id="liveModeLabel">直播剪辑方式</div>\n            <div class="segmented wide">\n              <button id="liveRewindModeBtn" type="button" class="segmented-option edit-lockable" aria-pressed="true">回溯</button>\n              <button id="liveForwardModeBtn" type="button" class="segmented-option edit-lockable" aria-pressed="false">录制</button>\n            </div>\n            <div class="sheet-hint">回溯可剪辑此前 60 秒。切到录制会清空缓存。</div>\n          </section>\n        </div>\n      </div>\n    </div>\n\n    <form id="feedbackSheet" class="sheet-layer hidden" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle" novalidate>\n      <div class="sheet">\n        <div class="sheet-head">\n          <button id="feedbackCloseBtn" class="icon-btn" type="button" title="返回编辑" aria-label="返回编辑">\n            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14.5 5.5L8 12l6.5 6.5"/></svg>\n          </button>\n          <h2 id="feedbackTitle">反馈</h2>\n        </div>\n        <div class="sheet-body">\n          <div class="segmented wide" role="group" aria-label="反馈类型">\n            <button type="button" class="segmented-option" data-feedback-kind="issue" aria-pressed="true">问题反馈</button>\n            <button type="button" class="segmented-option" data-feedback-kind="suggestion" aria-pressed="false">功能建议</button>\n          </div>\n          <div class="feedback-field">\n            <label for="feedbackText"><span id="feedbackFieldLabel">遇到了什么问题</span><span id="feedbackCounter" class="counter">0/2000</span></label>\n            <textarea id="feedbackText" rows="7" maxlength="2000"></textarea>\n          </div>\n          <p id="feedbackError" class="inline-error hidden" role="alert"></p>\n          <button id="feedbackSubmitBtn" class="btn primary" type="submit" disabled>发送问题反馈</button>\n        </div>\n      </div>\n    </form>\n  </div>\n  <div id="resolutionMenu" class="picker-popup" role="listbox" aria-labelledby="resolutionLabel" hidden></div>\n  <div id="colorPicker" class="picker-popup color-picker" role="dialog" aria-label="颜色" hidden>\n    <div class="color-code-row">\n      <span class="color-preview" aria-hidden="true"></span>\n      <label for="colorHex">HEX</label>\n      <input id="colorHex" type="text" maxlength="7" spellcheck="false" autocomplete="off">\n    </div>\n    <label class="color-channel">R<input type="range" min="0" max="255" aria-label="红色"><output></output></label>\n    <label class="color-channel">G<input type="range" min="0" max="255" aria-label="绿色"><output></output></label>\n    <label class="color-channel">B<input type="range" min="0" max="255" aria-label="蓝色"><output></output></label>\n  </div>\n  <span class="panel-resize-handle" data-panel-resize="n" role="button" aria-label="调整窗口上边缘" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="s" role="button" aria-label="调整窗口下边缘" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="e" role="button" aria-label="调整窗口右边缘" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="w" role="button" aria-label="调整窗口左边缘" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="nw" role="button" aria-label="调整窗口左上角" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="ne" role="button" aria-label="调整窗口右上角" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="sw" role="button" aria-label="调整窗口左下角" tabindex="0"></span>\n  <span class="panel-resize-handle" data-panel-resize="se" role="button" aria-label="调整窗口右下角" tabindex="0"></span>\n</section>\n\n<div id="pageSelectionMarker" class="hidden">\n  <i class="page-resize-handle" data-resize="n"></i>\n  <i class="page-resize-handle" data-resize="s"></i>\n  <i class="page-resize-handle" data-resize="e"></i>\n  <i class="page-resize-handle" data-resize="w"></i>\n  <i class="page-resize-handle" data-resize="nw"></i>\n  <i class="page-resize-handle" data-resize="ne"></i>\n  <i class="page-resize-handle" data-resize="sw"></i>\n  <i class="page-resize-handle" data-resize="se"></i>\n</div>\n\n<div id="selectionToolbar" class="hidden">\n  <button id="selectionRecordBtn" type="button">● 录制</button>\n  <span id="selectionTimer" class="hidden">00:00.0</span>\n  <button id="selectionReselectBtn" type="button">重选</button>\n  <button id="selectionClearBtn" type="button" title="清除选区" aria-label="清除选区">✕</button>\n</div>\n\n<div id="pageSelectOverlay" class="hidden">\n  <div id="pageSelectBoundary"></div>\n  <div id="pageSelectBox"></div>\n  <div class="page-select-hint">拖动框选要录制的画面 · Esc 取消</div>\n  <button id="pageSelectCancel" type="button">取消</button>\n</div>\n\n<div id="toast" class="hidden"></div>\n';
     }
   });
 
@@ -3568,7 +3568,7 @@
         if (normalized.altKey) parts.push("Alt");
         if (normalized.shiftKey) parts.push("Shift");
         if (normalized.metaKey) parts.push("Meta");
-        const key = normalized.code.replace(/^Key/, "").replace(/^Digit/, "").replace(/^Numpad/, "Num ").replace(/^Arrow/, "Arrow ").replace(/^([A-Z])$/, "$1");
+        const key = normalized.code.replace(/^Key/, "").replace(/^Digit/, "").replace(/^Numpad/, "Num ").replace(/^Arrow/, "Arrow ");
         parts.push(key || normalized.code);
         return parts.join("+");
       }
@@ -3896,6 +3896,9 @@
       }
       function extractLiveRoomId(pathname) {
         return String(pathname || "").match(/^\/(?:blanc\/)?(\d+)(?:\/|$)/)?.[1] || "";
+      }
+      function extractVideoId(pathname) {
+        return String(pathname || "").match(/\/(BV\w+|av\d+)/i)?.[1] || "";
       }
       function isLiveFrameMessage(event, expectedOrigin, expectedSource = null) {
         return Boolean(
@@ -4582,18 +4585,26 @@
           }
         };
       }
-      function scanDocumentVideo(rootDocument) {
-        const videos = [...rootDocument?.querySelectorAll?.("video") || []];
+      function pickBestVideo(videos, { getRect, getStyle }) {
+        if (!videos.length) return null;
         const candidates = videos.map((video) => {
-          const rect = video.getBoundingClientRect();
-          const style = video.ownerDocument?.defaultView?.getComputedStyle(video);
+          const rect = getRect(video);
+          if (!rect) return { video, area: 0 };
+          const style = getStyle(video);
           const visible = rect.width > 120 && rect.height > 80 && style?.display !== "none" && style?.visibility !== "hidden" && Number(style?.opacity || 1) > 0;
           return { video, area: visible ? rect.width * rect.height : 0 };
         }).filter((item) => item.area > 0 && item.video.videoWidth > 0 && item.video.videoHeight > 0).sort((a, b) => b.area - a.area);
         return candidates[0]?.video || videos.find((video) => video.readyState >= 1 && video.videoWidth > 0) || null;
       }
+      function scanDocumentVideo(rootDocument) {
+        const videos = [...rootDocument?.querySelectorAll?.("video") || []];
+        return pickBestVideo(videos, {
+          getRect: (video) => video.getBoundingClientRect(),
+          getStyle: (video) => video.ownerDocument?.defaultView?.getComputedStyle(video)
+        });
+      }
       function getVideoScreenshotIdentity() {
-        return { videoId: location.pathname.match(/\/(BV\w+|av\d+)/i)?.[1] || "视频" };
+        return { videoId: extractVideoId(location.pathname) || "视频" };
       }
       function getLiveIdentity(rootDocument = document) {
         const pathname = rootDocument.defaultView?.location?.pathname || "";
@@ -5716,7 +5727,6 @@
           timelineDrag: null,
           timelinePreviewRaf: 0,
           timelinePreviewTarget: null,
-          timelinePreviewType: null,
           timelineSeekGate: createTimelineSeekGate(),
           timelineThumbnailToken: 0,
           timelineThumbnailJob: null,
@@ -5749,7 +5759,6 @@
           preferredPanelGeometry: null,
           shortcut: DEFAULT_SHORTCUT,
           shortcutRecording: false,
-          suppressLauncherClick: false,
           textLayers: [],
           activeTextId: null,
           textLayerDrag: null,
@@ -5840,7 +5849,6 @@
           addTextBtn: $("#addTextBtn"),
           resolutionSelect: $("#resolutionSelect"),
           fpsSelect: $("#fpsSelect"),
-          estimatedSize: $("#estimatedSize"),
           actionEstimate: $("#actionEstimate"),
           speedSelect: $("#speedSelect"),
           loopModeSelect: $("#loopModeSelect"),
@@ -6167,15 +6175,10 @@
             videos.push(...frameVideos);
           }
           if (!videos.length) return null;
-          const candidates = videos.map((video) => {
-            const rect = getVideoViewportRect(video);
-            if (!rect) return { video, area: 0 };
-            const style = getVideoComputedStyle(video);
-            const visible = rect.width > 120 && rect.height > 80 && style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || 1) > 0;
-            return { video, area: visible ? rect.width * rect.height : 0 };
-          }).filter((item) => item.area > 0 && item.video.videoWidth > 0 && item.video.videoHeight > 0).sort((a, b) => b.area - a.area);
-          if (candidates[0]) return candidates[0].video;
-          return videos.find((video) => video.readyState >= 1 && video.videoWidth > 0) || null;
+          return pickBestVideo(videos, {
+            getRect: getVideoViewportRect,
+            getStyle: getVideoComputedStyle
+          });
         }
         function getMainVideo() {
           const current = state.mainVideo;
@@ -6203,16 +6206,6 @@
         function currentPageKey() {
           const p = new URLSearchParams(location.search).get("p") || "";
           return `${location.pathname}?p=${p}`;
-        }
-        function getLiveRoomIdentity() {
-          const roomId = extractLiveRoomId(location.pathname) || "直播间";
-          const ownerElement = document.querySelector(".room-owner-username");
-          const titleParts = document.title.split(" - ").map((part) => part.trim()).filter(Boolean);
-          const titleOwner = titleParts.length >= 3 ? titleParts[titleParts.length - 2] : "";
-          return {
-            streamerName: String(ownerElement?.textContent || titleOwner || "主播").trim(),
-            roomId
-          };
         }
         function updateModeUi() {
           const editVisible = state.mode === "edit" || state.mode === "exporting";
@@ -7151,7 +7144,7 @@
               initialTrimEnd: snapshot.trimEnd,
               clipKind: "live-rewind",
               liveWallClockStartMs: snapshot.liveWallClockStartMs,
-              liveIdentity: snapshot.liveIdentity || getLiveRoomIdentity()
+              liveIdentity: snapshot.liveIdentity || getLiveIdentity(document)
             });
             state.mode = "edit";
             el.panel.classList.remove("hidden");
@@ -7359,7 +7352,7 @@
           el.pageSelectOverlay.classList.remove("hidden");
           updatePageSelectionBoundary();
         }
-        function finishPageSelection(cancelled = false) {
+        function finishPageSelection() {
           const session = state.pageSelectionSession;
           if (!session) return;
           state.pageSelectionSession = null;
@@ -7421,7 +7414,7 @@
           }
           state.pageSelection = screenRectToNormalizedCrop(rect, mapping, mapping.visibleRect);
           if (!state.pageSelection) return;
-          finishPageSelection(false);
+          finishPageSelection();
           setStatus("");
         }
         function resizeScreenRect(startRect, handle, dx, dy, boundary, minSize = MIN_SELECT_PX) {
@@ -7544,7 +7537,7 @@
             captureHeight,
             snapshot: { sourceStart: 0, playbackRate: 1, paused: false },
             liveWallClockStartMs: Date.now(),
-            liveIdentity: getLiveRoomIdentity(),
+            liveIdentity: getLiveIdentity(document),
             startedAt: performance.now(),
             timerId: 0,
             maxTimerId: 0,
@@ -7602,7 +7595,7 @@
               onStopping: updateModeUi
             });
             recording.liveWallClockStartMs = IS_LIVE_PAGE ? Date.now() : null;
-            recording.liveIdentity = IS_LIVE_PAGE ? getLiveRoomIdentity() : null;
+            recording.liveIdentity = IS_LIVE_PAGE ? getLiveIdentity(document) : null;
             beginRecordingSession(recording);
             await recording.start();
           } catch (error) {
@@ -8050,19 +8043,17 @@
             debugLog("showTimelineHandlePreview", error);
           }
           el.scrubVideo.classList.add("active");
-          queueTimelinePreview(target, "handle");
+          queueTimelinePreview(target);
         }
         function cancelTimelinePreview() {
           if (state.timelinePreviewRaf) cancelAnimationFrame(state.timelinePreviewRaf);
           state.timelinePreviewRaf = 0;
           state.timelinePreviewTarget = null;
-          state.timelinePreviewType = null;
           state.timelineSeekGate.cancel();
         }
-        function queueTimelinePreview(time, type) {
+        function queueTimelinePreview(time) {
           if (!state.clip) return;
           state.timelinePreviewTarget = clamp(Number(time) || 0, 0, Math.max(0, state.clip.duration - 1e-3));
-          state.timelinePreviewType = type;
           if (state.timelinePreviewRaf) return;
           state.timelinePreviewRaf = requestAnimationFrame(() => {
             state.timelinePreviewRaf = 0;
@@ -8137,7 +8128,7 @@
             state.timelineViewStart = nextView.start;
             state.timelineViewEnd = nextView.end;
             updateTrimUi();
-            queueTimelinePreview(state.trimStart, "handle");
+            queueTimelinePreview(state.trimStart);
           } else if (drag.type === "end") {
             const target = calculateTimelineDragTime(
               drag.anchorTime,
@@ -8158,10 +8149,10 @@
             state.timelineViewStart = nextView.start;
             state.timelineViewEnd = nextView.end;
             updateTrimUi();
-            queueTimelinePreview(state.trimEnd, "handle");
+            queueTimelinePreview(state.trimEnd);
           } else {
             const target = timelineTimeFromClientX(event.clientX);
-            queueTimelinePreview(target, "playhead");
+            queueTimelinePreview(target);
             const view = drag.view;
             el.timelinePlayhead.style.visibility = "visible";
             el.timelinePlayhead.style.left = `${clamp(calculateTimelinePosition(target, view.start, view.end), 0, 1) * 100}%`;
@@ -9552,18 +9543,14 @@
           return `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
         }
         function setEstimatedSizeText(text, title = "", busy = false) {
-          if (el.estimatedSize) {
-            el.estimatedSize.textContent = text;
-            el.estimatedSize.title = title;
-            el.estimatedSize.setAttribute("aria-busy", String(busy));
-          }
           if (el.actionEstimate) {
             el.actionEstimate.textContent = text;
+            el.actionEstimate.title = title;
             el.actionEstimate.setAttribute("aria-busy", String(busy));
           }
         }
         function updateEstimatedFileSize({ actualBytes = 0 } = {}) {
-          if (!el.estimatedSize) return;
+          if (!el.actionEstimate) return;
           if (actualBytes > 0) {
             setEstimatedSizeText(`实际 ${formatFileSize(actualBytes)}`);
             return;
@@ -9599,8 +9586,8 @@
             const firstFrameTime = calculateLiveFirstFrameTime(state.clip.liveWallClockStartMs, settings.start);
             return formatLiveGifFileName(firstFrameTime, identity);
           }
-          const bvid = location.pathname.match(/\/(BV[\w]+)/i)?.[1] || "视频";
-          return formatGifFileName(Date.now(), bvid, { sourcePosition: "before-timestamp" });
+          const videoId = extractVideoId(location.pathname) || "视频";
+          return formatGifFileName(Date.now(), videoId, { sourcePosition: "before-timestamp" });
         }
         function calculateLoopBitmapSize(settings, frame) {
           const sourceWidth = Math.max(2, frame.displayWidth || state.clip.width);
@@ -10040,7 +10027,7 @@
         el.selectionClearBtn.addEventListener("click", () => clearPageSelection());
         el.pageSelectCancel.addEventListener("click", (event) => {
           event.stopPropagation();
-          finishPageSelection(true);
+          finishPageSelection();
         });
         el.pageSelectOverlay.addEventListener("pointerdown", handlePageSelectPointerDown);
         el.pageSelectOverlay.addEventListener("pointermove", handlePageSelectPointerMove);
@@ -10124,7 +10111,7 @@
           if (event.key === "Escape") {
             if (state.pageSelectionSession) {
               event.preventDefault();
-              finishPageSelection(true);
+              finishPageSelection();
               return;
             }
             if (state.pageAdjustSession) {

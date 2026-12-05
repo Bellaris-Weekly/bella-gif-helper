@@ -77,6 +77,8 @@ test('selects the video within the clicked player instead of another player or t
 test('names screenshots using local click time and safe streamer names', () => {
   const date = new Date(2026, 9, 31, 20, 1, 2, 7);
   assert.equal(formatScreenshotFileName(date, { streamerName: '贝拉/测试:直播' }), '贝拉_测试_直播_20261031_200102_007.png');
+  assert.equal(formatScreenshotFileName(date, { streamerName: '  贝拉   直播... ' }), '贝拉_直播_20261031_200102_007.png');
+  assert.equal(formatScreenshotFileName(date, { streamerName: '...' }), '直播间_20261031_200102_007.png');
   assert.equal(formatScreenshotFileName(date, { roomId: '1234' }), '1234_20261031_200102_007.png');
 });
 
@@ -274,4 +276,17 @@ test('crops to the normalized editor region at source resolution', async () => {
   assert.deepEqual(fixture.calls[2], { type: 'image/png', width: 960, height: 540 });
   fixture.finish();
   await pending;
+});
+
+test('clamps extreme crop coordinates inside frame bounds and releases canvas on draw error', async () => {
+  const edge = captureFixture(1920, 1080);
+  const pending = captureVideoPng(edge.video, edge.doc, { x: 1, y: 1, w: 0.2, h: 0.2 });
+  assert.deepEqual(edge.calls[1].args, [edge.video, 1919, 1079, 1, 1, 0, 0, 1, 1]);
+  edge.finish();
+  await pending;
+
+  const restricted = captureFixture(1920, 1080, { error: new DOMException('tainted', 'SecurityError') });
+  await assert.rejects(captureVideoPng(restricted.video, restricted.doc, { x: 0, y: 0, w: 1, h: 1 }), { name: 'SecurityError' });
+  assert.equal(restricted.canvas.width, 0);
+  assert.equal(restricted.canvas.height, 0);
 });

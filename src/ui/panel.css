@@ -28,6 +28,9 @@
     --color-success: #1e8a57;
     --color-danger: #d43d37;
     --color-danger-hover: #bf3530;
+    --color-danger-soft: rgba(212, 61, 55, .12);
+    --color-recording: #ff514a;
+    --avatar-image: url('https://i0.hdslb.com/bfs/garb/item/70de4619ce5e8a7b5bbe5c4124aa69353d8102e4.png');
     --color-focus: rgba(var(--color-brand-rgb), .60);
     --color-stage: #121316;
     --radius-panel: 18px;
@@ -71,6 +74,7 @@
     --color-success: #7ed7a6;
     --color-danger: #ff9a95;
     --color-danger-hover: #ffb0ab;
+    --color-danger-soft: rgba(255, 154, 149, .16);
     --shadow-control: 0 1px 3px rgba(0, 0, 0, .36);
   }
   * { box-sizing: border-box; }
@@ -100,7 +104,7 @@
     border: 0;
     border-radius: 16px;
     overflow: hidden;
-    background-image: url('https://i0.hdslb.com/bfs/garb/item/70de4619ce5e8a7b5bbe5c4124aa69353d8102e4.png');
+    background-image: var(--avatar-image);
     background-color: #fff;
     background-position: center;
     background-size: cover;
@@ -114,7 +118,7 @@
   #launcher:hover { transform: translateY(-2px); filter: brightness(1.04); }
   #launcher.dragging { cursor: grabbing; transition: none; transform: none !important; }
   #launcher.recording {
-    outline: 3px solid #ff514a;
+    outline: 3px solid var(--color-recording);
     outline-offset: 2px;
     animation: launcherPulse 1.25s ease-in-out infinite;
   }
@@ -127,7 +131,7 @@
     height: 10px;
     border: 2px solid #fff;
     border-radius: 50%;
-    background: #ff514a;
+    background: var(--color-recording);
     box-shadow: 0 1px 5px rgba(0,0,0,.45);
   }
   @keyframes launcherPulse {
@@ -251,7 +255,7 @@
     width: 22px;
     height: 22px;
     border-radius: 7px;
-    background: #fff url('https://i0.hdslb.com/bfs/garb/item/70de4619ce5e8a7b5bbe5c4124aa69353d8102e4.png') center / cover no-repeat;
+    background: #fff var(--avatar-image) center / cover no-repeat;
     box-shadow: 0 0 0 1px var(--color-border);
   }
   .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; font-size: 14px; }
@@ -772,7 +776,7 @@
     color: var(--color-brand-text);
   }
   .preview-playback-info[data-direction="error"] #previewDirection {
-    background: rgba(212, 61, 55, .12);
+    background: var(--color-danger-soft);
     color: var(--color-danger);
   }
   #previewCycleTime:empty { display: none; }
@@ -820,16 +824,6 @@
     border-radius: 50%;
     background: var(--color-brand);
     vertical-align: middle;
-  }
-  .group-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    min-height: 26px;
-    color: var(--color-text);
-    font-size: 12px;
-    font-weight: 650;
   }
   .setting-row {
     display: grid;
@@ -914,11 +908,8 @@
     background: var(--color-surface-solid);
     box-shadow: 0 0 0 2px var(--color-focus);
   }
-  .size-estimate { display: none; }
-
   /* 文字图层 */
   .text-group #textEditor { display: grid; gap: 6px; }
-  .text-group #textEditor.hidden { display: none !important; }
   .range-control {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 34px;
@@ -1052,7 +1043,7 @@
     line-height: 1;
   }
   .text-tab-delete:hover {
-    background: rgba(212, 61, 55, .12);
+    background: var(--color-danger-soft);
     color: var(--color-danger);
   }
   .text-tab.active {
@@ -1143,7 +1134,7 @@
     line-height: 1.45;
   }
   #status.success { background: rgba(30, 138, 87, .10); color: var(--color-success); }
-  #status.error { background: rgba(212, 61, 55, .10); color: var(--color-danger); }
+  #status.error { background: var(--color-danger-soft); color: var(--color-danger); }
   .progress-wrap {
     height: 6px;
     overflow: hidden;
@@ -1245,7 +1236,7 @@
     margin: 0;
     padding: 7px 10px;
     border-radius: var(--radius-control);
-    background: rgba(212, 61, 55, .10);
+    background: var(--color-danger-soft);
     color: var(--color-danger);
     font-size: 12px;
   }
@@ -1264,7 +1255,7 @@
     user-select: none;
   }
   #pageSelectionMarker.recording {
-    border-color: #ff514a;
+    border-color: var(--color-recording);
     background: rgba(255,81,74,.035);
     cursor: default;
     pointer-events: none;

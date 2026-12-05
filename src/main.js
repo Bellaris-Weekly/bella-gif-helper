@@ -71,8 +71,7 @@ const { startPageBridge } = require('./page-bridge.js');
       .replace(/^Key/, '')
       .replace(/^Digit/, '')
       .replace(/^Numpad/, 'Num ')
-      .replace(/^Arrow/, 'Arrow ')
-      .replace(/^([A-Z])$/, '$1');
+      .replace(/^Arrow/, 'Arrow ');
     parts.push(key || normalized.code);
     return parts.join('+');
   }
@@ -458,6 +457,10 @@ const { startPageBridge } = require('./page-bridge.js');
 
   function extractLiveRoomId(pathname) {
     return String(pathname || '').match(/^\/(?:blanc\/)?(\d+)(?:\/|$)/)?.[1] || '';
+  }
+
+  function extractVideoId(pathname) {
+    return String(pathname || '').match(/\/(BV\w+|av\d+)/i)?.[1] || '';
   }
 
   function isLiveFrameMessage(event, expectedOrigin, expectedSource = null) {
@@ -1213,12 +1216,13 @@ const { startPageBridge } = require('./page-bridge.js');
     };
   }
 
-  function scanDocumentVideo(rootDocument) {
-    const videos = [...(rootDocument?.querySelectorAll?.('video') || [])];
+  function pickBestVideo(videos, { getRect, getStyle }) {
+    if (!videos.length) return null;
     const candidates = videos
       .map((video) => {
-        const rect = video.getBoundingClientRect();
-        const style = video.ownerDocument?.defaultView?.getComputedStyle(video);
+        const rect = getRect(video);
+        if (!rect) return { video, area: 0 };
+        const style = getStyle(video);
         const visible = rect.width > 120
           && rect.height > 80
           && style?.display !== 'none'
@@ -1233,8 +1237,16 @@ const { startPageBridge } = require('./page-bridge.js');
       || null;
   }
 
+  function scanDocumentVideo(rootDocument) {
+    const videos = [...(rootDocument?.querySelectorAll?.('video') || [])];
+    return pickBestVideo(videos, {
+      getRect: (video) => video.getBoundingClientRect(),
+      getStyle: (video) => video.ownerDocument?.defaultView?.getComputedStyle(video),
+    });
+  }
+
   function getVideoScreenshotIdentity() {
-    return { videoId: location.pathname.match(/\/(BV\w+|av\d+)/i)?.[1] || '视频' };
+    return { videoId: extractVideoId(location.pathname) || '视频' };
   }
 
   function getLiveIdentity(rootDocument = document) {
@@ -2372,7 +2384,6 @@ const { startPageBridge } = require('./page-bridge.js');
     timelineDrag: null,
     timelinePreviewRaf: 0,
     timelinePreviewTarget: null,
-    timelinePreviewType: null,
     timelineSeekGate: createTimelineSeekGate(),
     timelineThumbnailToken: 0,
     timelineThumbnailJob: null,
@@ -2405,7 +2416,6 @@ const { startPageBridge } = require('./page-bridge.js');
     preferredPanelGeometry: null,
     shortcut: DEFAULT_SHORTCUT,
     shortcutRecording: false,
-    suppressLauncherClick: false,
     textLayers: [],
     activeTextId: null,
     textLayerDrag: null,
@@ -2501,7 +2511,6 @@ const { startPageBridge } = require('./page-bridge.js');
     addTextBtn: $('#addTextBtn'),
     resolutionSelect: $('#resolutionSelect'),
     fpsSelect: $('#fpsSelect'),
-    estimatedSize: $('#estimatedSize'),
     actionEstimate: $('#actionEstimate'),
     speedSelect: $('#speedSelect'),
     loopModeSelect: $('#loopModeSelect'),
@@ -2856,24 +2865,10 @@ const { startPageBridge } = require('./page-bridge.js');
       videos.push(...frameVideos);
     }
     if (!videos.length) return null;
-
-    const candidates = videos
-      .map((video) => {
-        const rect = getVideoViewportRect(video);
-        if (!rect) return { video, area: 0 };
-        const style = getVideoComputedStyle(video);
-        const visible = rect.width > 120
-          && rect.height > 80
-          && style.display !== 'none'
-          && style.visibility !== 'hidden'
-          && Number(style.opacity || 1) > 0;
-        return { video, area: visible ? rect.width * rect.height : 0 };
-      })
-      .filter((item) => item.area > 0 && item.video.videoWidth > 0 && item.video.videoHeight > 0)
-      .sort((a, b) => b.area - a.area);
-
-    if (candidates[0]) return candidates[0].video;
-    return videos.find((video) => video.readyState >= 1 && video.videoWidth > 0) || null;
+    return pickBestVideo(videos, {
+      getRect: getVideoViewportRect,
+      getStyle: getVideoComputedStyle,
+    });
   }
 
   function getMainVideo() {
@@ -2904,17 +2899,6 @@ const { startPageBridge } = require('./page-bridge.js');
   function currentPageKey() {
     const p = new URLSearchParams(location.search).get('p') || '';
     return `${location.pathname}?p=${p}`;
-  }
-
-  function getLiveRoomIdentity() {
-    const roomId = extractLiveRoomId(location.pathname) || '直播间';
-    const ownerElement = document.querySelector('.room-owner-username');
-    const titleParts = document.title.split(' - ').map((part) => part.trim()).filter(Boolean);
-    const titleOwner = titleParts.length >= 3 ? titleParts[titleParts.length - 2] : '';
-    return {
-      streamerName: String(ownerElement?.textContent || titleOwner || '主播').trim(),
-      roomId,
-    };
   }
 
   function updateModeUi() {
@@ -3912,7 +3896,7 @@ const { startPageBridge } = require('./page-bridge.js');
         initialTrimEnd: snapshot.trimEnd,
         clipKind: 'live-rewind',
         liveWallClockStartMs: snapshot.liveWallClockStartMs,
-        liveIdentity: snapshot.liveIdentity || getLiveRoomIdentity(),
+        liveIdentity: snapshot.liveIdentity || getLiveIdentity(document),
       });
       state.mode = 'edit';
       el.panel.classList.remove('hidden');
@@ -4130,7 +4114,7 @@ const { startPageBridge } = require('./page-bridge.js');
     updatePageSelectionBoundary();
   }
 
-  function finishPageSelection(cancelled = false) {
+  function finishPageSelection() {
     const session = state.pageSelectionSession;
     if (!session) return;
     state.pageSelectionSession = null;
@@ -4200,7 +4184,7 @@ const { startPageBridge } = require('./page-bridge.js');
 
     state.pageSelection = screenRectToNormalizedCrop(rect, mapping, mapping.visibleRect);
     if (!state.pageSelection) return;
-    finishPageSelection(false);
+    finishPageSelection();
     setStatus('');
   }
 
@@ -4333,7 +4317,7 @@ const { startPageBridge } = require('./page-bridge.js');
       captureHeight,
       snapshot: { sourceStart: 0, playbackRate: 1, paused: false },
       liveWallClockStartMs: Date.now(),
-      liveIdentity: getLiveRoomIdentity(),
+      liveIdentity: getLiveIdentity(document),
       startedAt: performance.now(),
       timerId: 0,
       maxTimerId: 0,
@@ -4394,7 +4378,7 @@ const { startPageBridge } = require('./page-bridge.js');
         onStopping: updateModeUi,
       });
       recording.liveWallClockStartMs = IS_LIVE_PAGE ? Date.now() : null;
-      recording.liveIdentity = IS_LIVE_PAGE ? getLiveRoomIdentity() : null;
+      recording.liveIdentity = IS_LIVE_PAGE ? getLiveIdentity(document) : null;
       beginRecordingSession(recording);
       await recording.start();
     } catch (error) {
@@ -4857,21 +4841,19 @@ const { startPageBridge } = require('./page-bridge.js');
     const target = clamp(Number(time) || 0, 0, Math.max(0, state.clip.duration - 0.001));
     try { el.scrubVideo.pause(); } catch (error) { debugLog('showTimelineHandlePreview', error); }
     el.scrubVideo.classList.add('active');
-    queueTimelinePreview(target, 'handle');
+    queueTimelinePreview(target);
   }
 
   function cancelTimelinePreview() {
     if (state.timelinePreviewRaf) cancelAnimationFrame(state.timelinePreviewRaf);
     state.timelinePreviewRaf = 0;
     state.timelinePreviewTarget = null;
-    state.timelinePreviewType = null;
     state.timelineSeekGate.cancel();
   }
 
-  function queueTimelinePreview(time, type) {
+  function queueTimelinePreview(time) {
     if (!state.clip) return;
     state.timelinePreviewTarget = clamp(Number(time) || 0, 0, Math.max(0, state.clip.duration - 0.001));
-    state.timelinePreviewType = type;
     if (state.timelinePreviewRaf) return;
     state.timelinePreviewRaf = requestAnimationFrame(() => {
       state.timelinePreviewRaf = 0;
@@ -4945,7 +4927,7 @@ const { startPageBridge } = require('./page-bridge.js');
       state.timelineViewStart = nextView.start;
       state.timelineViewEnd = nextView.end;
       updateTrimUi();
-      queueTimelinePreview(state.trimStart, 'handle');
+      queueTimelinePreview(state.trimStart);
     } else if (drag.type === 'end') {
       const target = calculateTimelineDragTime(
         drag.anchorTime,
@@ -4962,10 +4944,10 @@ const { startPageBridge } = require('./page-bridge.js');
       state.timelineViewStart = nextView.start;
       state.timelineViewEnd = nextView.end;
       updateTrimUi();
-      queueTimelinePreview(state.trimEnd, 'handle');
+      queueTimelinePreview(state.trimEnd);
     } else {
       const target = timelineTimeFromClientX(event.clientX);
-      queueTimelinePreview(target, 'playhead');
+      queueTimelinePreview(target);
       const view = drag.view;
       el.timelinePlayhead.style.visibility = 'visible';
       el.timelinePlayhead.style.left = `${clamp(calculateTimelinePosition(target, view.start, view.end), 0, 1) * 100}%`;
@@ -6405,19 +6387,15 @@ const { startPageBridge } = require('./page-bridge.js');
   }
 
   function setEstimatedSizeText(text, title = '', busy = false) {
-    if (el.estimatedSize) {
-      el.estimatedSize.textContent = text;
-      el.estimatedSize.title = title;
-      el.estimatedSize.setAttribute('aria-busy', String(busy));
-    }
     if (el.actionEstimate) {
       el.actionEstimate.textContent = text;
+      el.actionEstimate.title = title;
       el.actionEstimate.setAttribute('aria-busy', String(busy));
     }
   }
 
   function updateEstimatedFileSize({ actualBytes = 0 } = {}) {
-    if (!el.estimatedSize) return;
+    if (!el.actionEstimate) return;
     if (actualBytes > 0) {
       setEstimatedSizeText(`实际 ${formatFileSize(actualBytes)}`);
       return;
@@ -6457,8 +6435,8 @@ const { startPageBridge } = require('./page-bridge.js');
       const firstFrameTime = calculateLiveFirstFrameTime(state.clip.liveWallClockStartMs, settings.start);
       return formatLiveGifFileName(firstFrameTime, identity);
     }
-    const bvid = location.pathname.match(/\/(BV[\w]+)/i)?.[1] || '视频';
-    return formatGifFileName(Date.now(), bvid, { sourcePosition: 'before-timestamp' });
+    const videoId = extractVideoId(location.pathname) || '视频';
+    return formatGifFileName(Date.now(), videoId, { sourcePosition: 'before-timestamp' });
   }
 
 
@@ -6938,7 +6916,7 @@ const { startPageBridge } = require('./page-bridge.js');
   el.selectionClearBtn.addEventListener('click', () => clearPageSelection());
   el.pageSelectCancel.addEventListener('click', (event) => {
     event.stopPropagation();
-    finishPageSelection(true);
+    finishPageSelection();
   });
   el.pageSelectOverlay.addEventListener('pointerdown', handlePageSelectPointerDown);
   el.pageSelectOverlay.addEventListener('pointermove', handlePageSelectPointerMove);
@@ -7028,7 +7006,7 @@ const { startPageBridge } = require('./page-bridge.js');
     if (event.key === 'Escape') {
       if (state.pageSelectionSession) {
         event.preventDefault();
-        finishPageSelection(true);
+        finishPageSelection();
         return;
       }
       if (state.pageAdjustSession) {
