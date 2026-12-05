@@ -85,7 +85,10 @@ function bindVersionButton({ button, version, updateUrl, downloadUrl, request, o
   button.addEventListener('click', () => {
     if (latest) {
       try { openTab(downloadUrl, { active: true, insert: true }); }
-      catch (_) { button.title = '无法打开更新页，请重试'; }
+      catch (_) {
+        button.title = '无法打开更新页，请重试';
+        button.setAttribute('aria-label', button.title);
+      }
     } else check();
   });
   render();

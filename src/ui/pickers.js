@@ -165,7 +165,8 @@ function bindPanelPickers(root) {
   function syncColors() {
     for (const button of colors) button.style.setProperty('--picked-color', button.value);
     if (surface !== picker) return;
-    const value = anchor.value;
+    const rawValue = String(anchor.value || '');
+    const value = /^#[0-9a-f]{6}$/i.test(rawValue) ? rawValue : '#000000';
     picker.style.setProperty('--picked-color', value);
     hex.value = value.toUpperCase();
     const rgb = channels.map((_, i) => parseInt(value.slice(1 + 2 * i, 3 + 2 * i), 16));

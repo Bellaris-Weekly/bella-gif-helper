@@ -35,6 +35,7 @@ export function startPageBridge({name, version, request, target}) {
         active.delete(id);
         post({id, ...reply});
       };
+      active.get(id)?.abort?.();
       active.set(
         id,
         request({
@@ -58,7 +59,7 @@ export function startPageBridge({name, version, request, target}) {
     if (event.source !== target || event.origin !== target.location.origin) return;
     if (message?.channel !== BRIDGE_CHANNEL) return;
     if (message.to !== undefined && message.to !== name) return;
-    handlers[message.type]?.(message);
+    if (Object.hasOwn(handlers, message.type)) handlers[message.type](message);
   });
   announce();
 }

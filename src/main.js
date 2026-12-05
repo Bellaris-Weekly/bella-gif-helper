@@ -10,6 +10,7 @@ const { enhanceSegmentedSelects, syncSegmentedSelect, animateSegmentedGroups, bi
 const { bindPanelPickers } = require('./ui/pickers.js');
 const { bindFeedbackForm } = require('./ui/feedback.js');
 const { createDiagnosticReporter, FEEDBACK_LIMIT } = require('./diagnostics.js');
+const { createPrefsStore } = require('./prefs.js');
 
 const { startPageBridge } = require('./page-bridge.js');
 
@@ -2136,7 +2137,6 @@ const { startPageBridge } = require('./page-bridge.js');
     }
   }
 
-  const PREFS_KEY = 'biliGifMakerPrefsV1';
   const DEBUG = (() => {
     try {
       return GM_getValue('biliGifMakerDebugV1', false) === true;
@@ -2150,86 +2150,13 @@ const { startPageBridge } = require('./page-bridge.js');
     try { console.warn(`[bella-gif][${scope}]`, error); } catch (_) { }
   }
 
-  const LEGACY_PREF_KEYS = Object.freeze({
-    launcherPosition: 'biliGifMakerLauncherPositionV1',
-    exportPreferences: 'biliGifMakerExportPreferencesV1',
-    liveCaptureMode: 'biliGifMakerLiveCaptureModeV1',
-    aspectSquare: 'biliGifMakerAspectSquareV1',
-    shortcut: 'biliGifMakerShortcutV1',
-    panelGeometry: 'biliGifMakerPanelGeometry',
+  const { readPrefs, writePrefs } = createPrefsStore({
+    getGmValue: (key, fallback) => GM_getValue(key, fallback),
+    setGmValue: (key, value) => GM_setValue(key, value),
+    getLocalItem: (key) => localStorage.getItem(key),
+    isTopWindow: () => typeof window !== 'undefined' && window.top === window,
+    debugLog,
   });
-  const LEGACY_LOCAL_PREF_FIELDS = Object.freeze([
-    'launcherPosition',
-    'exportPreferences',
-    'liveCaptureMode',
-    'aspectSquare',
-  ]);
-  const LEGACY_GM_PREF_FIELDS = Object.freeze(['shortcut', 'panelGeometry']);
-
-  let prefsCache = null;
-
-  function parseLegacyPref(field, raw) {
-    if (raw === null || raw === undefined || raw === '') return undefined;
-    if (field === 'aspectSquare') {
-      if (raw === '0') return false;
-      if (raw === '1') return true;
-      return undefined;
-    }
-    if (field === 'liveCaptureMode') return raw === 'forward' ? 'forward' : 'rewind';
-    if (field === 'shortcut') return typeof raw === 'object' ? raw : undefined;
-    try {
-      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-    } catch (error) { debugLog('parseLegacyPref', error); }
-    return undefined;
-  }
-
-  function migrateLegacyPrefs() {
-    const prefs = prefsCache;
-    if (!prefs) return;
-    // 直播活动页的播放器 iframe 也会走到 readPrefs()。子 frame 只读不写，
-    // 避免每个 iframe 各写一次 GM_setValue，也避免整对象覆盖写互相顶掉字段。
-    if (window.top !== window) return;
-    const patch = {};
-    for (const field of LEGACY_LOCAL_PREF_FIELDS) {
-      if (field in prefs) continue;
-      let raw = null;
-      try { raw = localStorage.getItem(LEGACY_PREF_KEYS[field]); } catch (_) { continue; }
-      const value = parseLegacyPref(field, raw);
-      if (value !== undefined) patch[field] = value;
-    }
-    for (const field of LEGACY_GM_PREF_FIELDS) {
-      if (field in prefs) continue;
-      let raw = null;
-      try { raw = GM_getValue(LEGACY_PREF_KEYS[field], null); } catch (_) { continue; }
-      const value = parseLegacyPref(field, raw);
-      if (value !== undefined) patch[field] = value;
-    }
-    if (Object.keys(patch).length) writePrefs(patch);
-  }
-
-  function readStoredPrefs() {
-    try {
-      const stored = GM_getValue(PREFS_KEY, null);
-      if (stored && typeof stored === 'object' && !Array.isArray(stored)) return stored;
-    } catch (error) { debugLog('readPrefs', error); }
-    return null;
-  }
-
-  function readPrefs() {
-    if (prefsCache) return prefsCache;
-    prefsCache = readStoredPrefs() || {};
-    migrateLegacyPrefs();
-    return prefsCache;
-  }
-
-  function writePrefs(patch) {
-    // 其它标签页可能刚保存过外观或导出设置，只覆盖本次改动的字段。
-    const prefs = { ...(readStoredPrefs() || prefsCache), ...patch };
-    prefsCache = prefs;
-    try { GM_setValue(PREFS_KEY, prefs); } catch (error) { debugLog('writePrefs', error); }
-    return prefs;
-  }
 
   function downloadBlob(blob, fileName) {
     const url = URL.createObjectURL(blob);
@@ -2668,10 +2595,12 @@ const { startPageBridge } = require('./page-bridge.js');
     event.stopPropagation();
     if (event.key === 'Escape') {
       endShortcutRecording();
+      el.shortcutInput.blur();
       return;
     }
+    if (event.repeat || event.isComposing || event.keyCode === 229) return;
     const shortcut = shortcutFromKeyboardEvent(event);
-    if (!shortcut || event.repeat) return;
+    if (!shortcut) return;
     if (screenshotShortcut.conflicts(shortcut, 'gif-launcher')) {
       showToast('快捷键已被占用', 'error');
       return;
@@ -2679,10 +2608,18 @@ const { startPageBridge } = require('./page-bridge.js');
     state.shortcut = shortcut;
     saveShortcutPreference();
     endShortcutRecording();
+    el.shortcutInput.blur();
   }
 
   function handleGlobalShortcutKeyDown(event) {
-    if (state.shortcutRecording || event.repeat || event.isComposing) return;
+    if (
+      state.shortcutRecording
+      || state.pageSelectionSession
+      || event.defaultPrevented
+      || event.repeat
+      || event.isComposing
+      || event.keyCode === 229
+    ) return;
     if (isEditableShortcutEvent(event)) return;
     if (!matchesShortcut(event, state.shortcut)) return;
     event.preventDefault();
@@ -5485,6 +5422,7 @@ const { startPageBridge } = require('./page-bridge.js');
   }
 
   function deleteTextLayerById(id) {
+    if (state.mode === 'exporting' || state.busy) return;
     const index = state.textLayers.findIndex((layer) => layer.id === id);
     if (index < 0) return;
     const wasActive = state.activeTextId === id;
