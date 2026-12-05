@@ -1,7 +1,7 @@
 'use strict';
 
 const { bindVersionButton } = require('./update-check.js');
-const { captureVideoPng, formatScreenshotFileName, installLiveScreenshot } = require('./live-screenshot.js');
+const { captureImageSourcePng, captureVideoPng, formatScreenshotFileName, installLiveScreenshot } = require('./live-screenshot.js');
 const { SCREENSHOT_PREF_KEY, createScreenshotShortcut, bindScreenshotShortcut } = require('./screenshot-shortcut.js');
 const { createLoopPreviewClock, prepareLoopPreviewFrames } = require('./loop-preview.js');
 
@@ -1394,7 +1394,13 @@ const { startPageBridge } = require('./page-bridge.js');
     const mimeType = chooseRecorderMimeType();
     const options = { videoBitsPerSecond: capture.width >= 640 ? 6_000_000 : 4_000_000 };
     if (mimeType) options.mimeType = mimeType;
-    const recorder = new MediaRecorder(stream, options);
+    let recorder;
+    try {
+      recorder = new MediaRecorder(stream, options);
+    } catch (error) {
+      for (const track of stream.getTracks()) track.stop();
+      throw error;
+    }
     return { stream, recorder, mimeType: recorder.mimeType || mimeType || 'video/webm' };
   }
 
@@ -2404,7 +2410,9 @@ const { startPageBridge } = require('./page-bridge.js');
     trimPreviewToken: 0,
     trimPreviewCleanup: null,
     loopPreview: null,
+    loopPreviewRegionTimer: 0,
     previewSettingsKey: null,
+    routeGeneration: 0,
     exportEncodingSession: null,
     exportAbortController: null,
     exportFrameSource: null,
@@ -3847,8 +3855,9 @@ const { startPageBridge } = require('./page-bridge.js');
     closePanelSheets();
     clearEditorViewportAnimation();
     cancelEditorPreviewRender();
-    el.panel.classList.add('hidden');
     stopTrimPreview();
+    setOutputPreviewVisible(false);
+    el.panel.classList.add('hidden');
   }
 
   function setLiveCaptureMode(mode) {
@@ -3874,12 +3883,15 @@ const { startPageBridge } = require('./page-bridge.js');
       showToast('未找到正在播放的直播画面。', 'error');
       return;
     }
+    const expectedPageKey = currentPageKey();
+    const expectedGeneration = state.routeGeneration;
     liveMediaCollector.setActiveVideo(sourceVideo);
     state.busy = true;
     stopTrimPreview();
     updateModeUi();
     try {
       const snapshot = await Promise.resolve(liveMediaCollector.getSnapshot(sourceVideo));
+      if (currentPageKey() !== expectedPageKey || state.routeGeneration !== expectedGeneration) return;
       if (!snapshot) {
         showToast(liveWarmupMessage(sourceVideo));
         return;
@@ -3898,6 +3910,10 @@ const { startPageBridge } = require('./page-bridge.js');
         liveWallClockStartMs: snapshot.liveWallClockStartMs,
         liveIdentity: snapshot.liveIdentity || getLiveIdentity(document),
       });
+      if (currentPageKey() !== expectedPageKey || state.routeGeneration !== expectedGeneration) {
+        disposeClip();
+        return;
+      }
       state.mode = 'edit';
       el.panel.classList.remove('hidden');
       el.panel.scrollTop = 0;
@@ -3918,6 +3934,7 @@ const { startPageBridge } = require('./page-bridge.js');
   }
 
   function handleLauncherAction() {
+    handlePageRouteChange();
     if (state.mode === 'capture') {
       if (IS_LIVE_PAGE && state.liveCaptureMode === 'rewind') void captureLiveRewind();
       else beginPageSelection();
@@ -4519,6 +4536,8 @@ const { startPageBridge } = require('./page-bridge.js');
       return;
     }
 
+    const expectedPageKey = state.pageKey || currentPageKey();
+    const expectedGeneration = state.routeGeneration;
     try {
       const blob = new Blob(recording.chunks, { type: recording.mimeType || 'video/webm' });
       if (blob.size < 1024) throw new Error('录制失败，请重试。');
@@ -4532,6 +4551,12 @@ const { startPageBridge } = require('./page-bridge.js');
         liveWallClockStartMs: recording.liveWallClockStartMs,
         liveIdentity: recording.liveIdentity,
       });
+      if (currentPageKey() !== expectedPageKey || state.routeGeneration !== expectedGeneration) {
+        disposeClip();
+        state.mode = 'capture';
+        handlePageRouteChange();
+        return;
+      }
       state.mode = 'edit';
       el.panel.classList.remove('hidden');
       el.panel.scrollTop = 0;
@@ -4618,11 +4643,14 @@ const { startPageBridge } = require('./page-bridge.js');
     if (state.mode !== 'edit' || !state.clip || state.editorScreenshotBusy) return;
     state.editorScreenshotBusy = true;
     try {
-      // Dragging the timeline shows the scrub layer; otherwise clipVideo holds the visible frame.
-      const video = el.scrubVideo.classList.contains('active') ? el.scrubVideo : el.clipVideo;
+      // Dragging the timeline shows the scrub layer; loop preview renders into its frame cache; otherwise clipVideo holds the frame.
+      const scrubbing = el.scrubVideo.classList.contains('active');
+      const loopSource = scrubbing ? null : currentLoopPreviewSource();
       const identity = state.clip.liveIdentity || getVideoScreenshotIdentity();
       const fileName = formatScreenshotFileName(new Date(), identity);
-      const blob = await captureVideoPng(video, document, state.editorCrop);
+      const blob = loopSource
+        ? await captureImageSourcePng(loopSource, document, loopPreviewDrawSettings({ crop: state.editorCrop }).crop)
+        : await captureVideoPng(scrubbing ? el.scrubVideo : el.clipVideo, document, state.editorCrop);
       downloadBlob(blob, fileName);
       showToast('截图已保存');
     } catch (error) {
@@ -5038,7 +5066,10 @@ const { startPageBridge } = require('./page-bridge.js');
   }
 
   function loopPlanFrameReady(cache, frame) {
-    return Boolean(frame) && cache.has(frame.sourceIndex) && (!frame.blend || cache.has(frame.blend.sourceIndex));
+    if (!frame) return false;
+    const baseReady = cache.has(frame.sourceIndex) || Boolean(cache.failed?.(frame.sourceIndex));
+    const blendReady = !frame.blend || cache.has(frame.blend.sourceIndex) || Boolean(cache.failed?.(frame.blend.sourceIndex));
+    return baseReady && blendReady;
   }
 
   function loopFrameUses(frame, sourceIndex) {
@@ -5190,6 +5221,10 @@ const { startPageBridge } = require('./page-bridge.js');
   function stopTrimPreview({ keepPosition = true } = {}) {
     state.trimPreviewToken += 1;
     state.timelineSettleToken += 1;
+    if (state.loopPreviewRegionTimer) {
+      clearTimeout(state.loopPreviewRegionTimer);
+      state.loopPreviewRegionTimer = 0;
+    }
     cancelTimelinePreview();
     el.scrubVideo?.classList.remove('active');
     const preview = state.loopPreview;
@@ -5228,6 +5263,7 @@ const { startPageBridge } = require('./page-bridge.js');
       else {
         preview.playing = !preview.playing;
         updateLoopPreviewClock();
+        updatePreviewPlaybackInfo();
         renderExportPreviewFrame();
         updateTimelinePlayhead();
       }
@@ -6761,13 +6797,16 @@ const { startPageBridge } = require('./page-bridge.js');
   function handlePageRouteChange() {
     const key = currentPageKey();
     if (!state.pageKey) state.pageKey = key;
-    else if (state.pageKey !== key && state.mode !== 'recording' && state.mode !== 'exporting') {
-      state.pageKey = key;
-      disposeClip();
-      clearPageSelection({ keepStatus: true });
-      state.mode = 'capture';
-      el.panel.classList.add('hidden');
-      updateModeUi();
+    else if (state.pageKey !== key) {
+      state.routeGeneration += 1;
+      if (state.mode !== 'recording' && state.mode !== 'exporting') {
+        state.pageKey = key;
+        disposeClip();
+        clearPageSelection({ keepStatus: true });
+        state.mode = 'capture';
+        el.panel.classList.add('hidden');
+        updateModeUi();
+      }
     }
     invalidateMainVideo();
   }
@@ -7030,6 +7069,7 @@ const { startPageBridge } = require('./page-bridge.js');
     cancelEditorPreviewRender();
     stopTrimPreview();
     releaseTimelineThumbnails();
+    state.recording?.destroy?.();
     cleanupRecordingResources(state.recording);
     state.exportAbortController?.abort();
     state.exportEncodingSession?.destroy();
@@ -7044,6 +7084,8 @@ const { startPageBridge } = require('./page-bridge.js');
     document.removeEventListener('loadedmetadata', handleVideoIdentityChange, true);
     document.removeEventListener('emptied', handleVideoIdentityChange, true);
     pageWindow.navigation?.removeEventListener('currententrychange', handlePageRouteChange);
+    pageWindow.removeEventListener('popstate', handlePageRouteChange);
+    pageWindow.removeEventListener('hashchange', handlePageRouteChange);
   });
 
   bindVersionButton({
@@ -7095,6 +7137,8 @@ const { startPageBridge } = require('./page-bridge.js');
   document.addEventListener('loadedmetadata', handleVideoIdentityChange, true);
   document.addEventListener('emptied', handleVideoIdentityChange, true);
   pageWindow.navigation?.addEventListener('currententrychange', handlePageRouteChange);
+  pageWindow.addEventListener('popstate', handlePageRouteChange);
+  pageWindow.addEventListener('hashchange', handlePageRouteChange);
   updateModeUi();
   handlePageRouteChange();
   }

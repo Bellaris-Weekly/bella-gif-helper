@@ -14,14 +14,14 @@ function findScreenshotVideo(control, selectVideo) {
 }
 
 // crop is optional and normalized (0..1) against the source frame.
-function captureVideoPng(video, rootDocument, crop = null) {
-  if (!video || video.readyState < 2 || video.seeking || !video.videoWidth || !video.videoHeight) {
+function captureImageSourcePng(source, rootDocument, crop = null) {
+  const fullWidth = source?.videoWidth || source?.width || 0;
+  const fullHeight = source?.videoHeight || source?.height || 0;
+  if (!source || !fullWidth || !fullHeight) {
     return Promise.reject(new Error('暂无画面，请稍后重试'));
   }
   // Draw synchronously in the click handler, before PNG encoding or any other await.
   return new Promise((resolve, reject) => {
-    const fullWidth = video.videoWidth;
-    const fullHeight = video.videoHeight;
     const sx = crop ? Math.min(fullWidth - 1, Math.max(0, Math.round(crop.x * fullWidth))) : 0;
     const sy = crop ? Math.min(fullHeight - 1, Math.max(0, Math.round(crop.y * fullHeight))) : 0;
     const sw = crop ? Math.max(1, Math.min(fullWidth - sx, Math.round(crop.w * fullWidth))) : fullWidth;
@@ -35,8 +35,8 @@ function captureVideoPng(video, rootDocument, crop = null) {
       throw new Error('截图失败，请重试');
     }
     try {
-      if (crop) context.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
-      else context.drawImage(video, 0, 0, sw, sh);
+      if (crop) context.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+      else context.drawImage(source, 0, 0, sw, sh);
       canvas.toBlob((blob) => {
         canvas.width = canvas.height = 0;
         if (blob) resolve(blob);
@@ -47,6 +47,13 @@ function captureVideoPng(video, rootDocument, crop = null) {
       throw error;
     }
   });
+}
+
+function captureVideoPng(video, rootDocument, crop = null) {
+  if (!video || video.readyState < 2 || video.seeking || !video.videoWidth || !video.videoHeight) {
+    return Promise.reject(new Error('暂无画面，请稍后重试'));
+  }
+  return captureImageSourcePng(video, rootDocument, crop);
 }
 
 function formatScreenshotFileName(date, identity) {
@@ -170,4 +177,4 @@ function installLiveScreenshot({ rootDocument, selectVideo, getIdentity, downloa
   return true;
 }
 
-module.exports = { captureVideoPng, findScreenshotVideo, formatScreenshotFileName, installLiveScreenshot };
+module.exports = { captureImageSourcePng, captureVideoPng, findScreenshotVideo, formatScreenshotFileName, installLiveScreenshot };

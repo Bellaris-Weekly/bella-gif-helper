@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         贝报 GIF 助手
 // @namespace    https://www.bk0717.com/
-// @version      1.6.10
+// @version      1.6.11
 // @description  B站直播回溯、视频框选录制与 GIF 编辑
 // @author       贝极星周报
 // @homepageURL  https://github.com/Bellaris-Weekly/bella-gif-helper
@@ -78,7 +78,7 @@
   var define_SCRIPT_METADATA_default;
   var init_define_SCRIPT_METADATA = __esm({
     "<define:__SCRIPT_METADATA__>"() {
-      define_SCRIPT_METADATA_default = { version: "1.6.10", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
+      define_SCRIPT_METADATA_default = { version: "1.6.11", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
     }
   });
 
@@ -199,13 +199,13 @@
         }
         return null;
       }
-      function captureVideoPng(video, rootDocument, crop = null) {
-        if (!video || video.readyState < 2 || video.seeking || !video.videoWidth || !video.videoHeight) {
+      function captureImageSourcePng(source, rootDocument, crop = null) {
+        const fullWidth = source?.videoWidth || source?.width || 0;
+        const fullHeight = source?.videoHeight || source?.height || 0;
+        if (!source || !fullWidth || !fullHeight) {
           return Promise.reject(new Error("暂无画面，请稍后重试"));
         }
         return new Promise((resolve, reject) => {
-          const fullWidth = video.videoWidth;
-          const fullHeight = video.videoHeight;
           const sx = crop ? Math.min(fullWidth - 1, Math.max(0, Math.round(crop.x * fullWidth))) : 0;
           const sy = crop ? Math.min(fullHeight - 1, Math.max(0, Math.round(crop.y * fullHeight))) : 0;
           const sw = crop ? Math.max(1, Math.min(fullWidth - sx, Math.round(crop.w * fullWidth))) : fullWidth;
@@ -219,8 +219,8 @@
             throw new Error("截图失败，请重试");
           }
           try {
-            if (crop) context.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
-            else context.drawImage(video, 0, 0, sw, sh);
+            if (crop) context.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+            else context.drawImage(source, 0, 0, sw, sh);
             canvas.toBlob((blob) => {
               canvas.width = canvas.height = 0;
               if (blob) resolve(blob);
@@ -231,6 +231,12 @@
             throw error;
           }
         });
+      }
+      function captureVideoPng(video, rootDocument, crop = null) {
+        if (!video || video.readyState < 2 || video.seeking || !video.videoWidth || !video.videoHeight) {
+          return Promise.reject(new Error("暂无画面，请稍后重试"));
+        }
+        return captureImageSourcePng(video, rootDocument, crop);
       }
       function formatScreenshotFileName(date, identity) {
         const pad = (value, length = 2) => String(value).padStart(length, "0");
@@ -334,7 +340,7 @@
         scan(rootDocument.documentElement);
         return true;
       }
-      module.exports = { captureVideoPng, findScreenshotVideo, formatScreenshotFileName, installLiveScreenshot };
+      module.exports = { captureImageSourcePng, captureVideoPng, findScreenshotVideo, formatScreenshotFileName, installLiveScreenshot };
     }
   });
 
@@ -637,9 +643,15 @@
       var MAX_PENDING_DECODES = 3;
       var HOLD_MS = 1e-3;
       function createLoopPreviewClock(plan, { isReady = null } = {}) {
+        const frames = Array.isArray(plan) ? plan : [];
         const ends = [];
         let duration = 0;
-        for (const frame of plan) ends.push(duration += frame.delay);
+        for (const frame of frames) ends.push(duration += Math.max(0, Number(frame?.delay) || 0));
+        if (!frames.length || duration <= 0) {
+          const empty = { frame: frames[0] || null, index: 0, elapsed: 0, duration: 0, waiting: false, reverse: false };
+          return { sample: () => ({ ...empty }), setRunning() {
+          } };
+        }
         let elapsed = 0;
         let previous = null;
         let running = false;
@@ -719,14 +731,17 @@
         rawBudgetBytes = RAW_BUDGET_BYTES,
         compressedBudgetBytes = COMPRESSED_BUDGET_BYTES
       }) {
+        const safeWidth = Math.max(1, Math.round(Number(sourceWidth) || 0));
+        const safeHeight = Math.max(1, Math.round(Number(sourceHeight) || 0));
+        const safeRegion = normalizeRegion(region);
+        const sx = Math.min(safeWidth - 1, Math.max(0, Math.floor(safeRegion.x * safeWidth)));
+        const sy = Math.min(safeHeight - 1, Math.max(0, Math.floor(safeRegion.y * safeHeight)));
         const rect = {
-          sx: Math.floor(region.x * sourceWidth),
-          sy: Math.floor(region.y * sourceHeight),
-          sw: Math.max(1, Math.round(region.w * sourceWidth)),
-          sh: Math.max(1, Math.round(region.h * sourceHeight))
+          sx,
+          sy,
+          sw: Math.max(1, Math.min(safeWidth - sx, Math.round(safeRegion.w * safeWidth))),
+          sh: Math.max(1, Math.min(safeHeight - sy, Math.round(safeRegion.h * safeHeight)))
         };
-        rect.sw = Math.min(rect.sw, sourceWidth - rect.sx);
-        rect.sh = Math.min(rect.sh, sourceHeight - rect.sy);
         const edge = Math.max(PREVIEW_MIN_EDGE, Math.min(PREVIEW_MAX_EDGE, Math.round(maxEdge) || PREVIEW_MAX_EDGE));
         let scale = Math.min(1, edge / Math.max(rect.sw, rect.sh));
         const pixels = () => Math.max(1, Math.floor(rect.sw * scale)) * Math.max(1, Math.floor(rect.sh * scale));
@@ -763,6 +778,7 @@
         const bitmaps = new Array(count).fill(null);
         const blobs = new Array(count).fill(null);
         const pending = /* @__PURE__ */ new Map();
+        const failed = /* @__PURE__ */ new Set();
         let mode = "raw";
         let filled = 0;
         let disposed = false;
@@ -799,6 +815,9 @@
             onDecoded?.(index);
           }, () => {
             pending.delete(index);
+            if (disposed) return;
+            failed.add(index);
+            onDecoded?.(index);
           });
           pending.set(index, job);
         }
@@ -818,6 +837,7 @@
             mode = next;
           },
           has: (index) => Boolean(bitmaps[index]),
+          failed: (index) => failed.has(index),
           get: (index) => bitmaps[index] || null,
           stored: (index) => Boolean(bitmaps[index] || blobs[index]),
           putBitmap(index, bitmap) {
@@ -839,7 +859,7 @@
             wanted = new Set(indices);
             for (const index of indices) {
               if (pending.size >= MAX_PENDING_DECODES) break;
-              if (index < 0 || index >= count || bitmaps[index] || !blobs[index] || pending.has(index)) continue;
+              if (index < 0 || index >= count || bitmaps[index] || !blobs[index] || pending.has(index) || failed.has(index)) continue;
               decode(index);
             }
             evict();
@@ -3509,7 +3529,7 @@
     "src/main.js"() {
       init_define_SCRIPT_METADATA();
       var { bindVersionButton } = require_update_check();
-      var { captureVideoPng, formatScreenshotFileName, installLiveScreenshot } = require_live_screenshot();
+      var { captureImageSourcePng, captureVideoPng, formatScreenshotFileName, installLiveScreenshot } = require_live_screenshot();
       var { SCREENSHOT_PREF_KEY, createScreenshotShortcut, bindScreenshotShortcut } = require_screenshot_shortcut();
       var { createLoopPreviewClock, prepareLoopPreviewFrames } = require_loop_preview();
       var { buildPanelTemplate } = require_panel3();
@@ -4738,7 +4758,13 @@
         const mimeType = chooseRecorderMimeType();
         const options = { videoBitsPerSecond: capture.width >= 640 ? 6e6 : 4e6 };
         if (mimeType) options.mimeType = mimeType;
-        const recorder = new MediaRecorder(stream, options);
+        let recorder;
+        try {
+          recorder = new MediaRecorder(stream, options);
+        } catch (error) {
+          for (const track of stream.getTracks()) track.stop();
+          throw error;
+        }
         return { stream, recorder, mimeType: recorder.mimeType || mimeType || "video/webm" };
       }
       function cleanupRecordingResources(recording) {
@@ -5747,7 +5773,9 @@
           trimPreviewToken: 0,
           trimPreviewCleanup: null,
           loopPreview: null,
+          loopPreviewRegionTimer: 0,
           previewSettingsKey: null,
+          routeGeneration: 0,
           exportEncodingSession: null,
           exportAbortController: null,
           exportFrameSource: null,
@@ -7098,8 +7126,9 @@
           closePanelSheets();
           clearEditorViewportAnimation();
           cancelEditorPreviewRender();
-          el.panel.classList.add("hidden");
           stopTrimPreview();
+          setOutputPreviewVisible(false);
+          el.panel.classList.add("hidden");
         }
         function setLiveCaptureMode(mode) {
           if (!IS_LIVE_PAGE || mode !== "rewind" && mode !== "forward") return;
@@ -7122,12 +7151,15 @@
             showToast("未找到正在播放的直播画面。", "error");
             return;
           }
+          const expectedPageKey = currentPageKey();
+          const expectedGeneration = state.routeGeneration;
           liveMediaCollector.setActiveVideo(sourceVideo);
           state.busy = true;
           stopTrimPreview();
           updateModeUi();
           try {
             const snapshot = await Promise.resolve(liveMediaCollector.getSnapshot(sourceVideo));
+            if (currentPageKey() !== expectedPageKey || state.routeGeneration !== expectedGeneration) return;
             if (!snapshot) {
               showToast(liveWarmupMessage(sourceVideo));
               return;
@@ -7146,6 +7178,10 @@
               liveWallClockStartMs: snapshot.liveWallClockStartMs,
               liveIdentity: snapshot.liveIdentity || getLiveIdentity(document)
             });
+            if (currentPageKey() !== expectedPageKey || state.routeGeneration !== expectedGeneration) {
+              disposeClip();
+              return;
+            }
             state.mode = "edit";
             el.panel.classList.remove("hidden");
             el.panel.scrollTop = 0;
@@ -7167,6 +7203,7 @@
           }
         }
         function handleLauncherAction() {
+          handlePageRouteChange();
           if (state.mode === "capture") {
             if (IS_LIVE_PAGE && state.liveCaptureMode === "rewind") void captureLiveRewind();
             else beginPageSelection();
@@ -7736,6 +7773,8 @@
             setStatus("片段太短，至少需要 0.2 秒。", "error");
             return;
           }
+          const expectedPageKey = state.pageKey || currentPageKey();
+          const expectedGeneration = state.routeGeneration;
           try {
             const blob = new Blob(recording.chunks, { type: recording.mimeType || "video/webm" });
             if (blob.size < 1024) throw new Error("录制失败，请重试。");
@@ -7749,6 +7788,12 @@
               liveWallClockStartMs: recording.liveWallClockStartMs,
               liveIdentity: recording.liveIdentity
             });
+            if (currentPageKey() !== expectedPageKey || state.routeGeneration !== expectedGeneration) {
+              disposeClip();
+              state.mode = "capture";
+              handlePageRouteChange();
+              return;
+            }
             state.mode = "edit";
             el.panel.classList.remove("hidden");
             el.panel.scrollTop = 0;
@@ -7834,10 +7879,11 @@
           if (state.mode !== "edit" || !state.clip || state.editorScreenshotBusy) return;
           state.editorScreenshotBusy = true;
           try {
-            const video = el.scrubVideo.classList.contains("active") ? el.scrubVideo : el.clipVideo;
+            const scrubbing = el.scrubVideo.classList.contains("active");
+            const loopSource = scrubbing ? null : currentLoopPreviewSource();
             const identity = state.clip.liveIdentity || getVideoScreenshotIdentity();
             const fileName = formatScreenshotFileName(/* @__PURE__ */ new Date(), identity);
-            const blob = await captureVideoPng(video, document, state.editorCrop);
+            const blob = loopSource ? await captureImageSourcePng(loopSource, document, loopPreviewDrawSettings({ crop: state.editorCrop }).crop) : await captureVideoPng(scrubbing ? el.scrubVideo : el.clipVideo, document, state.editorCrop);
             downloadBlob(blob, fileName);
             showToast("截图已保存");
           } catch (error) {
@@ -8241,7 +8287,10 @@
           return { region, maxEdge: edge > 0 ? edge : void 0 };
         }
         function loopPlanFrameReady(cache, frame) {
-          return Boolean(frame) && cache.has(frame.sourceIndex) && (!frame.blend || cache.has(frame.blend.sourceIndex));
+          if (!frame) return false;
+          const baseReady = cache.has(frame.sourceIndex) || Boolean(cache.failed?.(frame.sourceIndex));
+          const blendReady = !frame.blend || cache.has(frame.blend.sourceIndex) || Boolean(cache.failed?.(frame.blend.sourceIndex));
+          return baseReady && blendReady;
         }
         function loopFrameUses(frame, sourceIndex) {
           return Boolean(frame) && (frame.sourceIndex === sourceIndex || frame.blend?.sourceIndex === sourceIndex);
@@ -8390,6 +8439,10 @@
         function stopTrimPreview({ keepPosition = true } = {}) {
           state.trimPreviewToken += 1;
           state.timelineSettleToken += 1;
+          if (state.loopPreviewRegionTimer) {
+            clearTimeout(state.loopPreviewRegionTimer);
+            state.loopPreviewRegionTimer = 0;
+          }
           cancelTimelinePreview();
           el.scrubVideo?.classList.remove("active");
           const preview = state.loopPreview;
@@ -8434,6 +8487,7 @@
             else {
               preview.playing = !preview.playing;
               updateLoopPreviewClock();
+              updatePreviewPlaybackInfo();
               renderExportPreviewFrame();
               updateTimelinePlayhead();
             }
@@ -9888,13 +9942,16 @@
         function handlePageRouteChange() {
           const key = currentPageKey();
           if (!state.pageKey) state.pageKey = key;
-          else if (state.pageKey !== key && state.mode !== "recording" && state.mode !== "exporting") {
-            state.pageKey = key;
-            disposeClip();
-            clearPageSelection({ keepStatus: true });
-            state.mode = "capture";
-            el.panel.classList.add("hidden");
-            updateModeUi();
+          else if (state.pageKey !== key) {
+            state.routeGeneration += 1;
+            if (state.mode !== "recording" && state.mode !== "exporting") {
+              state.pageKey = key;
+              disposeClip();
+              clearPageSelection({ keepStatus: true });
+              state.mode = "capture";
+              el.panel.classList.add("hidden");
+              updateModeUi();
+            }
           }
           invalidateMainVideo();
         }
@@ -10133,6 +10190,7 @@
           cancelEditorPreviewRender();
           stopTrimPreview();
           releaseTimelineThumbnails();
+          state.recording?.destroy?.();
           cleanupRecordingResources(state.recording);
           state.exportAbortController?.abort();
           state.exportEncodingSession?.destroy();
@@ -10147,6 +10205,8 @@
           document.removeEventListener("loadedmetadata", handleVideoIdentityChange, true);
           document.removeEventListener("emptied", handleVideoIdentityChange, true);
           pageWindow.navigation?.removeEventListener("currententrychange", handlePageRouteChange);
+          pageWindow.removeEventListener("popstate", handlePageRouteChange);
+          pageWindow.removeEventListener("hashchange", handlePageRouteChange);
         });
         bindVersionButton({
           button: $("#versionBtn"),
@@ -10199,6 +10259,8 @@
         document.addEventListener("loadedmetadata", handleVideoIdentityChange, true);
         document.addEventListener("emptied", handleVideoIdentityChange, true);
         pageWindow.navigation?.addEventListener("currententrychange", handlePageRouteChange);
+        pageWindow.addEventListener("popstate", handlePageRouteChange);
+        pageWindow.addEventListener("hashchange", handlePageRouteChange);
         updateModeUi();
         handlePageRouteChange();
       }

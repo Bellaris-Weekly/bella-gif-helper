@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { captureVideoPng, findScreenshotVideo, formatScreenshotFileName } = require('../src/live-screenshot');
+const { captureImageSourcePng, captureVideoPng, findScreenshotVideo, formatScreenshotFileName } = require('../src/live-screenshot');
 
 function captureFixture(width, height, { blob = new Blob(['png'], { type: 'image/png' }), error = null } = {}) {
   const calls = [];
@@ -289,4 +289,14 @@ test('clamps extreme crop coordinates inside frame bounds and releases canvas on
   await assert.rejects(captureVideoPng(restricted.video, restricted.doc, { x: 0, y: 0, w: 1, h: 1 }), { name: 'SecurityError' });
   assert.equal(restricted.canvas.width, 0);
   assert.equal(restricted.canvas.height, 0);
+});
+
+test('captureImageSourcePng exports cropped canvas/bitmap frames for loop previews', async () => {
+  const fixture = captureFixture(800, 600);
+  const bitmap = { width: 800, height: 600 };
+  const pending = captureImageSourcePng(bitmap, fixture.doc, { x: 0.25, y: 0.25, w: 0.5, h: 0.5 });
+  assert.deepEqual(fixture.calls[1].args, [bitmap, 200, 150, 400, 300, 0, 0, 400, 300]);
+  assert.deepEqual(fixture.calls[2], { type: 'image/png', width: 400, height: 300 });
+  fixture.finish();
+  assert.equal((await pending).type, 'image/png');
 });

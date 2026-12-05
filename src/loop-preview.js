@@ -22,9 +22,14 @@ const MAX_PENDING_DECODES = 3;
 const HOLD_MS = 0.001;
 
 function createLoopPreviewClock(plan, { isReady = null } = {}) {
+  const frames = Array.isArray(plan) ? plan : [];
   const ends = [];
   let duration = 0;
-  for (const frame of plan) ends.push(duration += frame.delay);
+  for (const frame of frames) ends.push(duration += Math.max(0, Number(frame?.delay) || 0));
+  if (!frames.length || duration <= 0) {
+    const empty = { frame: frames[0] || null, index: 0, elapsed: 0, duration: 0, waiting: false, reverse: false };
+    return { sample: () => ({ ...empty }), setRunning() {} };
+  }
   let elapsed = 0;
   let previous = null;
   let running = false;
@@ -99,14 +104,17 @@ function normalizeRegion(region) {
 // 根据裁剪区原始像素、显示尺寸和帧数，决定缓存尺寸与存储档位。
 function planPreviewStorage({ sourceWidth, sourceHeight, region, frameCount, maxEdge = PREVIEW_MAX_EDGE,
   rawBudgetBytes = RAW_BUDGET_BYTES, compressedBudgetBytes = COMPRESSED_BUDGET_BYTES }) {
+  const safeWidth = Math.max(1, Math.round(Number(sourceWidth) || 0));
+  const safeHeight = Math.max(1, Math.round(Number(sourceHeight) || 0));
+  const safeRegion = normalizeRegion(region);
+  const sx = Math.min(safeWidth - 1, Math.max(0, Math.floor(safeRegion.x * safeWidth)));
+  const sy = Math.min(safeHeight - 1, Math.max(0, Math.floor(safeRegion.y * safeHeight)));
   const rect = {
-    sx: Math.floor(region.x * sourceWidth),
-    sy: Math.floor(region.y * sourceHeight),
-    sw: Math.max(1, Math.round(region.w * sourceWidth)),
-    sh: Math.max(1, Math.round(region.h * sourceHeight)),
+    sx,
+    sy,
+    sw: Math.max(1, Math.min(safeWidth - sx, Math.round(safeRegion.w * safeWidth))),
+    sh: Math.max(1, Math.min(safeHeight - sy, Math.round(safeRegion.h * safeHeight))),
   };
-  rect.sw = Math.min(rect.sw, sourceWidth - rect.sx);
-  rect.sh = Math.min(rect.sh, sourceHeight - rect.sy);
   const edge = Math.max(PREVIEW_MIN_EDGE, Math.min(PREVIEW_MAX_EDGE, Math.round(maxEdge) || PREVIEW_MAX_EDGE));
   let scale = Math.min(1, edge / Math.max(rect.sw, rect.sh));
   const pixels = () => Math.max(1, Math.floor(rect.sw * scale)) * Math.max(1, Math.floor(rect.sh * scale));
@@ -147,6 +155,7 @@ function createPreviewFrameStore({ count, region, decodeBlob, onDecoded, window 
   const bitmaps = new Array(count).fill(null);
   const blobs = new Array(count).fill(null);
   const pending = new Map();
+  const failed = new Set();
   let mode = 'raw';
   let filled = 0;
   let disposed = false;
@@ -183,7 +192,12 @@ function createPreviewFrameStore({ count, region, decodeBlob, onDecoded, window 
         order.push(index);
         evict();
         onDecoded?.(index);
-      }, () => { pending.delete(index); });
+      }, () => {
+        pending.delete(index);
+        if (disposed) return;
+        failed.add(index);
+        onDecoded?.(index);
+      });
     pending.set(index, job);
   }
 
@@ -195,6 +209,7 @@ function createPreviewFrameStore({ count, region, decodeBlob, onDecoded, window 
     get complete() { return filled === count; },
     setMode(next) { mode = next; },
     has: (index) => Boolean(bitmaps[index]),
+    failed: (index) => failed.has(index),
     get: (index) => bitmaps[index] || null,
     stored: (index) => Boolean(bitmaps[index] || blobs[index]),
     putBitmap(index, bitmap) {
@@ -213,7 +228,7 @@ function createPreviewFrameStore({ count, region, decodeBlob, onDecoded, window 
       wanted = new Set(indices);
       for (const index of indices) {
         if (pending.size >= MAX_PENDING_DECODES) break;
-        if (index < 0 || index >= count || bitmaps[index] || !blobs[index] || pending.has(index)) continue;
+        if (index < 0 || index >= count || bitmaps[index] || !blobs[index] || pending.has(index) || failed.has(index)) continue;
         decode(index);
       }
       evict();

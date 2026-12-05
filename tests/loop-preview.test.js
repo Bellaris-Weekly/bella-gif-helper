@@ -241,3 +241,46 @@ test('conversion failure and incomplete decoding release all accumulated resourc
   assert.ok(short.decoded.every((frame) => frame.closed === 1));
   assert.equal(short.source.disposals, 1);
 });
+
+test('compressed store marks failed decodes so repeated requests never spin', async () => {
+  let attempts = 0;
+  let notified = 0;
+  const store = createPreviewFrameStore({
+    count: 2,
+    region: { x: 0, y: 0, w: 1, h: 1 },
+    decodeBlob: async (blob) => {
+      attempts += 1;
+      if (blob.id === 0) throw new Error('corrupt jpeg');
+      return closable({ id: blob.id });
+    },
+    onDecoded: () => { notified += 1; },
+  });
+  store.setMode('compressed');
+  store.putBlob(0, { id: 0 });
+  store.putBlob(1, { id: 1 });
+  store.request([0, 1]);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(attempts, 2);
+  assert.equal(notified, 2);
+  assert.equal(store.failed(0), true);
+  assert.equal(store.has(1), true);
+
+  store.request([0, 1]);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(attempts, 2);
+  store.dispose();
+});
+
+test('clock and storage planner stay safe on empty plans or zero dimensions', () => {
+  const emptyClock = createLoopPreviewClock([]);
+  emptyClock.setRunning(true, 100);
+  assert.deepEqual(emptyClock.sample(200), {
+    frame: null, index: 0, elapsed: 0, duration: 0, waiting: false, reverse: false,
+  });
+
+  const storage = planPreviewStorage({
+    sourceWidth: 0, sourceHeight: 0, region: { x: 0, y: 0, w: 1, h: 1 }, frameCount: 4,
+  });
+  assert.ok(storage.rect.sw >= 1 && storage.rect.sh >= 1);
+  assert.ok(storage.size.resizeWidth >= 1 && storage.size.resizeHeight >= 1);
+});
