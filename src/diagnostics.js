@@ -18,7 +18,18 @@ const HEARTBEAT_MS = 10000;
 const STALL_MS = 30000;
 const MAX_BODY_BYTES = 65536;
 const QUEUE_LIMIT = 32;
-const idle = Object.freeze({ stage() {}, progress() {}, finish() {}, fail() {} });
+const EVENT_LIMIT = 40;
+const idle = Object.freeze({
+  stage() {},
+  progress() {},
+  event() {},
+  update() {},
+  startExport() {},
+  cancelExport() {},
+  abandon() {},
+  finish() {},
+  fail() {},
+});
 
 function text(value, limit) {
   if (typeof value !== 'string') return undefined;
@@ -37,6 +48,21 @@ function text(value, limit) {
 
 const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 const fact = (value) => (typeof value === 'string' ? text(value, 256) : typeof value === 'boolean' ? value : number(value));
+
+function facts(data) {
+  if (!data || typeof data !== 'object') return {};
+  const out = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(data)) {
+    if (count >= 8) break;
+    const clean = fact(value);
+    if (clean !== undefined) {
+      out[key.slice(0, 32)] = clean;
+      count += 1;
+    }
+  }
+  return out;
+}
 
 function describe(error) {
   if (!error || typeof error !== 'object') return { message: text(String(error), 512) };
@@ -86,7 +112,14 @@ function snapshot(details = {}) {
       width: number(clip.width),
       height: number(clip.height),
     } : undefined,
-    selection: details.selection ? { start: number(selection.start), end: number(selection.end) } : undefined,
+    selection: details.selection ? {
+      start: number(selection.start),
+      end: number(selection.end),
+      sourceStart: number(selection.sourceStart),
+      sourceEnd: number(selection.sourceEnd),
+      liveStartAt: text(selection.liveStartAt, 32),
+      liveEndAt: text(selection.liveEndAt, 32),
+    } : undefined,
     settings: details.settings ? {
       fps: number(settings.fps),
       quality: text(settings.quality, 16),
@@ -192,20 +225,42 @@ function createDiagnosticReporter({
 
   function begin(action, details = {}) {
     if (!enabled) return idle;
+    const isSession = action === 'session';
     const context = { ...snapshot(details), stage: 'starting', timeline: [] };
+    if (isSession) context.events = [];
     const operation = id();
     const started = now();
     const startedAt = clock();
     const stageTimes = {};
-    // 导出保留完整生命周期；其余操作（回溯、录制、载入）只在真正失败时上报。
-    const lifecycle = action === 'export';
+    // 导出与会话保留完整生命周期；其余单点操作只在真正失败时上报。
+    const lifecycle = action === 'export' || isSession;
     let finished = false;
     let sequence = 0;
     let timer;
     let stageStarted = started;
     let lastAdvance = started;
+    let lastSent = -Infinity;
     let signature;
     let nextHeartbeat = started + HEARTBEAT_MS;
+    let warned = false;
+    let dirty = false;
+    let exporting = action === 'export';
+
+    function ensureTimer() {
+      if (timer !== undefined || finished) return;
+      nextHeartbeat = now() + HEARTBEAT_MS;
+      timer = every(() => {
+        if (finished) return;
+        if (exporting) {
+          const stalled = now() - lastAdvance >= STALL_MS;
+          publish(stalled ? 'stalled' : 'progress', stalled ? '导出进度暂未推进' : '导出运行中', undefined, true);
+        } else if (dirty) {
+          publish('active', '会话运行中', undefined, true);
+        }
+        nextHeartbeat = now() + HEARTBEAT_MS;
+      }, HEARTBEAT_MS);
+      timer?.unref?.();
+    }
 
     function point() {
       context.timeline.push({
@@ -234,7 +289,9 @@ function createDiagnosticReporter({
       try {
         const time = now();
         const elapsedMs = Math.max(0, time - started);
-        point();
+        dirty = false;
+        lastSent = time;
+        if (exporting || action === 'export') point();
         const runtime = {
           visibility: visibility(),
           noAdvanceMs: Math.max(0, time - lastAdvance),
@@ -245,11 +302,12 @@ function createDiagnosticReporter({
         };
         const heap = globalThis.performance?.memory;
         if (heap) runtime.jsHeapBytes = number(heap.usedJSHeapSize);
+        const level = outcome === 'failed' ? 'error' : (outcome === 'stalled' || warned) ? 'warn' : 'info';
         const payload = {
           id: `${operation}:${sequence}`,
           source: SOURCE,
           event: `${action}_${outcome}`,
-          level: outcome === 'failed' ? 'error' : outcome === 'stalled' ? 'warn' : 'info',
+          level,
           version,
           message: text(message, 4096) || '运行记录',
           context: {
@@ -291,23 +349,70 @@ function createDiagnosticReporter({
     function complete(outcome, message, error) {
       if (finished) return;
       finished = true;
+      exporting = false;
       if (timer !== undefined) cancelTimer(timer);
       publish(outcome, message, error);
     }
 
-    if (lifecycle) {
+    function update(nextDetails = {}) {
+      if (finished) return;
+      for (const [key, value] of Object.entries(snapshot(nextDetails))) {
+        if (value !== undefined) context[key] = value;
+      }
+    }
+
+    function recordEvent(name, data, { warn = false } = {}) {
+      if (finished || !isSession) return;
+      const cleanName = text(name, 32);
+      if (!cleanName) return;
+      context.events.push({ t: Math.round(Math.max(0, now() - started)), name: cleanName, ...facts(data) });
+      if (context.events.length > EVENT_LIMIT) {
+        context.events = context.events.filter((_, i) => i >= EVENT_LIMIT / 2 || i % 2 === 0);
+      }
+      if (warn) warned = true;
+      ensureTimer();
+      if (!exporting) {
+        if (now() - lastSent >= HEARTBEAT_MS) publish('active', '会话运行中', undefined, true);
+        else dirty = true;
+      }
+    }
+
+    if (action === 'export') {
       publish('started', '导出开始');
-      timer = every(() => {
-        if (finished) return;
-        const stalled = now() - lastAdvance >= STALL_MS;
-        publish(stalled ? 'stalled' : 'progress', stalled ? '导出进度暂未推进' : '导出运行中', undefined, true);
-        nextHeartbeat = now() + HEARTBEAT_MS;
-      }, HEARTBEAT_MS);
-      timer?.unref?.();
+      ensureTimer();
     }
 
     return {
       stage,
+      update,
+      event: recordEvent,
+      startExport(nextDetails = {}) {
+        if (finished || !isSession) return;
+        update(nextDetails);
+        exporting = true;
+        lastAdvance = now();
+        stageStarted = lastAdvance;
+        context.stage = 'starting';
+        recordEvent('export_start');
+        if (now() - lastSent >= HEARTBEAT_MS) publish('progress', '导出开始', undefined, true);
+        else dirty = true;
+      },
+      cancelExport(reason) {
+        if (finished || !isSession) return;
+        exporting = false;
+        recordEvent('export_canceled', reason ? { reason } : undefined);
+      },
+      abandon(reason, nextDetails) {
+        if (finished || !isSession) return;
+        if (!context.events.length && sequence === 0) {
+          finished = true;
+          if (timer !== undefined) cancelTimer(timer);
+          return;
+        }
+        if (nextDetails) update(nextDetails);
+        if (reason) context.events.push({ t: Math.round(Math.max(0, now() - started)), name: 'abandoned', ...facts({ reason }) });
+        complete('abandoned', '会话结束');
+      },
       progress(value = {}) {
         if (finished) return;
         const next = [value.fraction, value.frames].join(':');
@@ -323,9 +428,14 @@ function createDiagnosticReporter({
         context.result = { bytes: number(result.bytes), frames: number(result.frames) };
         complete('completed', '导出完成');
       },
-      fail(error, { canceled = false } = {}) {
+      fail(error, { canceled = false, action: failAction } = {}) {
         if (canceled || error?.name === 'AbortError') complete('canceled', '导出已取消');
-        else complete('failed', error?.message || String(error), error);
+        else {
+          if (isSession && failAction) {
+            context.events.push({ t: Math.round(Math.max(0, now() - started)), name: text(`${failAction}_failed`, 32) });
+          }
+          complete('failed', error?.message || String(error), error);
+        }
       },
     };
   }
@@ -353,7 +463,13 @@ function createDiagnosticReporter({
     return status === 429 ? 'rate_limited' : 'failed';
   }
 
-  return { enabled, canFeedback: enabled, begin, feedback };
+  return {
+    enabled,
+    canFeedback: enabled,
+    begin,
+    session: (details) => begin('session', details),
+    feedback,
+  };
 }
 
 module.exports = { createDiagnosticReporter, pageIdentity, FEEDBACK_LIMIT };

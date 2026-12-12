@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         贝报 GIF 助手
 // @namespace    https://www.bk0717.com/
-// @version      1.6.13
+// @version      1.6.14
 // @description  B站直播回溯、视频框选录制与 GIF 编辑
 // @author       贝极星周报
 // @homepageURL  https://github.com/Bellaris-Weekly/bella-gif-helper
@@ -78,7 +78,7 @@
   var define_SCRIPT_METADATA_default;
   var init_define_SCRIPT_METADATA = __esm({
     "<define:__SCRIPT_METADATA__>"() {
-      define_SCRIPT_METADATA_default = { version: "1.6.13", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
+      define_SCRIPT_METADATA_default = { version: "1.6.14", updateURL: "https://share.bellaris.fans/bella-gif-helper.user.js", downloadURL: "https://share.bellaris.fans/bella-gif-helper.user.js" };
     }
   });
 
@@ -3142,11 +3142,27 @@
       var STALL_MS = 3e4;
       var MAX_BODY_BYTES = 65536;
       var QUEUE_LIMIT = 32;
-      var idle = Object.freeze({ stage() {
-      }, progress() {
-      }, finish() {
-      }, fail() {
-      } });
+      var EVENT_LIMIT = 40;
+      var idle = Object.freeze({
+        stage() {
+        },
+        progress() {
+        },
+        event() {
+        },
+        update() {
+        },
+        startExport() {
+        },
+        cancelExport() {
+        },
+        abandon() {
+        },
+        finish() {
+        },
+        fail() {
+        }
+      });
       function text(value, limit) {
         if (typeof value !== "string") return void 0;
         return redactText(value.slice(0, 65536)).replace(/https?:\/\/[^\s<>"']+/gi, (raw) => {
@@ -3160,6 +3176,20 @@
       }
       var number = (value) => typeof value === "number" && Number.isFinite(value) ? value : void 0;
       var fact = (value) => typeof value === "string" ? text(value, 256) : typeof value === "boolean" ? value : number(value);
+      function facts(data) {
+        if (!data || typeof data !== "object") return {};
+        const out = {};
+        let count = 0;
+        for (const [key, value] of Object.entries(data)) {
+          if (count >= 8) break;
+          const clean = fact(value);
+          if (clean !== void 0) {
+            out[key.slice(0, 32)] = clean;
+            count += 1;
+          }
+        }
+        return out;
+      }
       function describe(error) {
         if (!error || typeof error !== "object") return { message: text(String(error), 512) };
         const result = { name: text(error.name, 128), message: text(error.message, 512) };
@@ -3203,7 +3233,14 @@
             width: number(clip.width),
             height: number(clip.height)
           } : void 0,
-          selection: details.selection ? { start: number(selection.start), end: number(selection.end) } : void 0,
+          selection: details.selection ? {
+            start: number(selection.start),
+            end: number(selection.end),
+            sourceStart: number(selection.sourceStart),
+            sourceEnd: number(selection.sourceEnd),
+            liveStartAt: text(selection.liveStartAt, 32),
+            liveEndAt: text(selection.liveEndAt, 32)
+          } : void 0,
           settings: details.settings ? {
             fps: number(settings.fps),
             quality: text(settings.quality, 16),
@@ -3299,19 +3336,40 @@
         }
         function begin(action, details = {}) {
           if (!enabled) return idle;
+          const isSession = action === "session";
           const context = { ...snapshot(details), stage: "starting", timeline: [] };
+          if (isSession) context.events = [];
           const operation = id();
           const started = now();
           const startedAt = clock();
           const stageTimes = {};
-          const lifecycle = action === "export";
+          const lifecycle = action === "export" || isSession;
           let finished = false;
           let sequence = 0;
           let timer;
           let stageStarted = started;
           let lastAdvance = started;
+          let lastSent = -Infinity;
           let signature;
           let nextHeartbeat = started + HEARTBEAT_MS;
+          let warned = false;
+          let dirty = false;
+          let exporting = action === "export";
+          function ensureTimer() {
+            if (timer !== void 0 || finished) return;
+            nextHeartbeat = now() + HEARTBEAT_MS;
+            timer = every(() => {
+              if (finished) return;
+              if (exporting) {
+                const stalled = now() - lastAdvance >= STALL_MS;
+                publish(stalled ? "stalled" : "progress", stalled ? "导出进度暂未推进" : "导出运行中", void 0, true);
+              } else if (dirty) {
+                publish("active", "会话运行中", void 0, true);
+              }
+              nextHeartbeat = now() + HEARTBEAT_MS;
+            }, HEARTBEAT_MS);
+            timer?.unref?.();
+          }
           function point() {
             context.timeline.push({
               elapsedMs: Math.max(0, now() - started),
@@ -3336,7 +3394,9 @@
             try {
               const time = now();
               const elapsedMs = Math.max(0, time - started);
-              point();
+              dirty = false;
+              lastSent = time;
+              if (exporting || action === "export") point();
               const runtime = {
                 visibility: visibility(),
                 noAdvanceMs: Math.max(0, time - lastAdvance),
@@ -3347,11 +3407,12 @@
               };
               const heap = globalThis.performance?.memory;
               if (heap) runtime.jsHeapBytes = number(heap.usedJSHeapSize);
+              const level = outcome === "failed" ? "error" : outcome === "stalled" || warned ? "warn" : "info";
               const payload = {
                 id: `${operation}:${sequence}`,
                 source: SOURCE,
                 event: `${action}_${outcome}`,
-                level: outcome === "failed" ? "error" : outcome === "stalled" ? "warn" : "info",
+                level,
                 version,
                 message: text(message, 4096) || "运行记录",
                 context: {
@@ -3389,21 +3450,66 @@
           function complete(outcome, message, error) {
             if (finished) return;
             finished = true;
+            exporting = false;
             if (timer !== void 0) cancelTimer(timer);
             publish(outcome, message, error);
           }
-          if (lifecycle) {
+          function update(nextDetails = {}) {
+            if (finished) return;
+            for (const [key, value] of Object.entries(snapshot(nextDetails))) {
+              if (value !== void 0) context[key] = value;
+            }
+          }
+          function recordEvent(name, data, { warn = false } = {}) {
+            if (finished || !isSession) return;
+            const cleanName = text(name, 32);
+            if (!cleanName) return;
+            context.events.push({ t: Math.round(Math.max(0, now() - started)), name: cleanName, ...facts(data) });
+            if (context.events.length > EVENT_LIMIT) {
+              context.events = context.events.filter((_, i) => i >= EVENT_LIMIT / 2 || i % 2 === 0);
+            }
+            if (warn) warned = true;
+            ensureTimer();
+            if (!exporting) {
+              if (now() - lastSent >= HEARTBEAT_MS) publish("active", "会话运行中", void 0, true);
+              else dirty = true;
+            }
+          }
+          if (action === "export") {
             publish("started", "导出开始");
-            timer = every(() => {
-              if (finished) return;
-              const stalled = now() - lastAdvance >= STALL_MS;
-              publish(stalled ? "stalled" : "progress", stalled ? "导出进度暂未推进" : "导出运行中", void 0, true);
-              nextHeartbeat = now() + HEARTBEAT_MS;
-            }, HEARTBEAT_MS);
-            timer?.unref?.();
+            ensureTimer();
           }
           return {
             stage,
+            update,
+            event: recordEvent,
+            startExport(nextDetails = {}) {
+              if (finished || !isSession) return;
+              update(nextDetails);
+              exporting = true;
+              lastAdvance = now();
+              stageStarted = lastAdvance;
+              context.stage = "starting";
+              recordEvent("export_start");
+              if (now() - lastSent >= HEARTBEAT_MS) publish("progress", "导出开始", void 0, true);
+              else dirty = true;
+            },
+            cancelExport(reason) {
+              if (finished || !isSession) return;
+              exporting = false;
+              recordEvent("export_canceled", reason ? { reason } : void 0);
+            },
+            abandon(reason, nextDetails) {
+              if (finished || !isSession) return;
+              if (!context.events.length && sequence === 0) {
+                finished = true;
+                if (timer !== void 0) cancelTimer(timer);
+                return;
+              }
+              if (nextDetails) update(nextDetails);
+              if (reason) context.events.push({ t: Math.round(Math.max(0, now() - started)), name: "abandoned", ...facts({ reason }) });
+              complete("abandoned", "会话结束");
+            },
             progress(value = {}) {
               if (finished) return;
               const next = [value.fraction, value.frames].join(":");
@@ -3419,9 +3525,14 @@
               context.result = { bytes: number(result.bytes), frames: number(result.frames) };
               complete("completed", "导出完成");
             },
-            fail(error, { canceled = false } = {}) {
+            fail(error, { canceled = false, action: failAction } = {}) {
               if (canceled || error?.name === "AbortError") complete("canceled", "导出已取消");
-              else complete("failed", error?.message || String(error), error);
+              else {
+                if (isSession && failAction) {
+                  context.events.push({ t: Math.round(Math.max(0, now() - started)), name: text(`${failAction}_failed`, 32) });
+                }
+                complete("failed", error?.message || String(error), error);
+              }
             }
           };
         }
@@ -3446,7 +3557,13 @@
           if (status >= 200 && status < 300) return "sent";
           return status === 429 ? "rate_limited" : "failed";
         }
-        return { enabled, canFeedback: enabled, begin, feedback };
+        return {
+          enabled,
+          canFeedback: enabled,
+          begin,
+          session: (details) => begin("session", details),
+          feedback
+        };
       }
       module.exports = { createDiagnosticReporter, pageIdentity, FEEDBACK_LIMIT };
     }
@@ -5952,21 +6069,58 @@
         });
         let closePanelSheets = () => {
         };
+        let activeSession = null;
+        const round3 = (value) => Number.isFinite(value) ? Math.round(value * 1e3) / 1e3 : void 0;
         function diagnosticDetails(extra = {}) {
           const clip = state.clip;
           let mode = "video_record";
           if (IS_LIVE_PAGE) mode = state.liveCaptureMode === "rewind" ? "live_rewind" : "live_record";
+          let selection;
+          if (clip) {
+            selection = { start: round3(state.trimStart), end: round3(state.trimEnd) };
+            if (!IS_LIVE_PAGE && Number.isFinite(clip.sourceStart)) {
+              selection.sourceStart = round3(clip.sourceStart + state.trimStart);
+              selection.sourceEnd = round3(clip.sourceStart + state.trimEnd);
+            } else if (IS_LIVE_PAGE && Number.isFinite(clip.liveWallClockStartMs)) {
+              selection.liveStartAt = new Date(clip.liveWallClockStartMs + state.trimStart * 1e3).toISOString();
+              selection.liveEndAt = new Date(clip.liveWallClockStartMs + state.trimEnd * 1e3).toISOString();
+            }
+          }
           return {
             pageUrl: location.href,
             mode,
             clip: clip ? { kind: clip.kind, duration: clip.duration, width: clip.width, height: clip.height } : void 0,
-            selection: clip ? { start: state.trimStart, end: state.trimEnd } : void 0,
+            selection,
             ...extra
           };
         }
+        function ensureSession() {
+          if (!activeSession) activeSession = diagnostics.session(diagnosticDetails());
+          else activeSession.update(diagnosticDetails());
+          return activeSession;
+        }
+        function endSession(reason) {
+          if (!activeSession) return;
+          const session = activeSession;
+          activeSession = null;
+          session.abandon(reason, diagnosticDetails());
+        }
+        function describeVideoSource(video) {
+          const isIframe = Boolean(video?.__liveFrameVideo);
+          const rawSrc = isIframe ? "" : String(video?.currentSrc || video?.src || "");
+          const srcKind = !video ? "none" : isIframe ? "iframe" : video.srcObject ? "stream" : /^blob:/i.test(rawSrc) ? "blob" : rawSrc ? "url" : "empty";
+          return { hasVideo: Boolean(video), isIframe, srcKind };
+        }
         function reportFailure(action, error) {
           if (error instanceof CancelledError) return;
-          diagnostics.begin(action, diagnosticDetails()).fail(error);
+          const session = activeSession;
+          activeSession = null;
+          if (session) {
+            session.update(diagnosticDetails());
+            session.fail(error, { action });
+          } else {
+            diagnostics.begin(action, diagnosticDetails()).fail(error);
+          }
         }
         function formatTime(seconds) {
           if (!Number.isFinite(seconds)) return "--:--.---";
@@ -7177,6 +7331,7 @@
           stopTrimPreview();
           setOutputPreviewVisible(false);
           el.panel.classList.add("hidden");
+          activeSession?.event("panel_closed");
         }
         function setLiveCaptureMode(mode) {
           if (!IS_LIVE_PAGE || mode !== "rewind" && mode !== "forward") return;
@@ -7196,6 +7351,7 @@
           if (!IS_LIVE_PAGE || !liveMediaCollector || state.busy || state.mode === "recording" || state.mode === "exporting") return;
           const sourceVideo = getMainVideo();
           if (!sourceVideo) {
+            ensureSession().event("rewind_no_video", describeVideoSource(null), { warn: true });
             showToast("未找到正在播放的直播画面。", "error");
             return;
           }
@@ -7209,6 +7365,14 @@
             const snapshot = await Promise.resolve(liveMediaCollector.getSnapshot(sourceVideo));
             if (currentPageKey() !== expectedPageKey || state.routeGeneration !== expectedGeneration) return;
             if (!snapshot) {
+              const status = liveMediaCollector.getStatus(sourceVideo);
+              const seconds = Math.max(0, Number(status?.duration) || 0);
+              ensureSession().event(seconds >= 0.1 ? "rewind_waiting_keyframe" : "rewind_warmup_empty", {
+                ...describeVideoSource(sourceVideo),
+                statusState: status?.state || "none",
+                bufferedSec: Math.round(seconds * 10) / 10,
+                frameCount: liveMediaCollector.getFrameVideos().length
+              }, { warn: true });
               showToast(liveWarmupMessage(sourceVideo));
               return;
             }
@@ -7230,6 +7394,12 @@
               disposeClip();
               return;
             }
+            const session = ensureSession();
+            session.update(diagnosticDetails());
+            session.event("rewind_loaded", {
+              isIframe: Boolean(sourceVideo.__liveFrameVideo),
+              bufferedSec: Math.round((Number(snapshot.duration) || 0) * 10) / 10
+            });
             state.mode = "edit";
             el.panel.classList.remove("hidden");
             el.panel.scrollTop = 0;
@@ -7583,6 +7753,7 @@
           el.panel.classList.add("hidden");
           updateModeUi();
           setStatus("");
+          ensureSession().event("record_start", { remote: Boolean(recording.remote) });
           recording.timerId = setInterval(() => updateRecordingUi(recording), 200);
           if (maxTimer) {
             recording.maxTimerId = setTimeout(() => stopRecording("limit"), MAX_RECORD_SECONDS * 1e3);
@@ -7820,6 +7991,7 @@
             return;
           }
           if (measuredDuration < 0.2 || recording.chunks.length === 0) {
+            ensureSession().event("record_too_short", { durationSec: Math.round(measuredDuration * 10) / 10 }, { warn: true });
             state.mode = "capture";
             updateModeUi();
             setStatus("片段太短，至少需要 0.2 秒。", "error");
@@ -7854,6 +8026,12 @@
             updateModeUi();
             updateEstimatedFileSize();
             setStatus("");
+            const session = ensureSession();
+            session.update(diagnosticDetails());
+            session.event("record_loaded", {
+              stopReason: recording.stopReason || "manual",
+              durationSec: Math.round(measuredDuration * 10) / 10
+            });
             requestAnimationFrame(() => {
               void ensureTrimPreviewPlaying();
             });
@@ -9841,7 +10019,8 @@
           try {
             settings = readExportSettings();
             fileName = makeFileName(settings);
-            exportLog = diagnostics.begin("export", diagnosticDetails({
+            exportLog = ensureSession();
+            exportLog.startExport(diagnosticDetails({
               settings: {
                 fps: settings.fps,
                 quality: settings.quality,
@@ -9922,6 +10101,7 @@
             if (exportController.signal.aborted) throw new CancelledError();
             updateEstimatedFileSize({ actualBytes: blob.size });
             exportLog?.finish({ bytes: blob.size, frames: settings.finalFrames });
+            if (activeSession === exportLog) activeSession = null;
             setProgress(100);
             downloadBlob(blob, fileName);
             setStatus(`已导出并下载 · ${formatFileSize(blob.size)}`, "success");
@@ -9929,7 +10109,13 @@
               showToast(el.status.textContent, "success");
             }
           } catch (error) {
-            exportLog?.fail(error, { canceled: error instanceof CancelledError || Boolean(exportController?.signal.aborted) });
+            const canceled = error instanceof CancelledError || Boolean(exportController?.signal.aborted);
+            if (canceled) {
+              exportLog?.cancelExport();
+            } else {
+              exportLog?.fail(error, { action: "export" });
+              if (activeSession === exportLog) activeSession = null;
+            }
             setStatus(friendlyError(error), error instanceof CancelledError ? "" : "error");
           } finally {
             encodingSession?.destroy();
@@ -9977,6 +10163,7 @@
         }
         function returnToCaptureStage() {
           if (state.mode !== "edit" || state.busy) return;
+          endSession("return_to_capture");
           disposeClip();
           state.mode = "capture";
           el.panel.classList.add("hidden");
@@ -9987,6 +10174,7 @@
         function handleNewRecording() {
           if (state.mode !== "edit" || state.busy) return;
           if (IS_LIVE_PAGE && state.liveCaptureMode === "rewind") {
+            endSession("re_rewind");
             void captureLiveRewind();
             return;
           }
@@ -9998,6 +10186,7 @@
           else if (state.pageKey !== key) {
             state.routeGeneration += 1;
             if (state.mode !== "recording" && state.mode !== "exporting") {
+              endSession("route_change");
               state.pageKey = key;
               disposeClip();
               clearPageSelection({ keepStatus: true });
@@ -10244,7 +10433,9 @@
         }, true);
         window.addEventListener("resize", () => scheduleViewportSync(true));
         window.addEventListener("scroll", () => scheduleViewportSync(false), true);
+        window.addEventListener("pagehide", () => endSession("page_hide"));
         window.addEventListener("beforeunload", () => {
+          endSession("page_unload");
           discardEditorBackgroundIntent();
           clearEditorViewportAnimation();
           stopTimelineRefit();

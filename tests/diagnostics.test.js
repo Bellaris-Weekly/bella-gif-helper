@@ -166,3 +166,95 @@ test('page identity keeps only bilibili origin + path and the numeric part', () 
   assert.equal(pageIdentity('https://studio.bk0717.com/clip?id=1'), undefined);
   assert.equal(pageIdentity('not a url'), undefined);
 });
+
+test('a session stays silent until an event occurs and ignores empty abandon', async () => {
+  const { reporter, requests, tick } = harness();
+  const s = reporter.session(DETAILS);
+  tick(20000);
+  s.abandon('page_hide');
+  await flush();
+  assert.equal(requests.length, 0);
+});
+
+test('a session throttles multiple events and merges export lifecycle under one operation id', async () => {
+  const { reporter, requests, tick, advance } = harness();
+  const s = reporter.session({
+    pageUrl: 'https://live.bilibili.com/22632424?live_from=82002',
+    mode: 'live_rewind',
+  });
+  s.event('rewind_warmup_empty', { isIframe: true, srcKind: 'iframe', bufferedSec: 0 }, { warn: true });
+  await flush();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].body.event, 'session_active');
+  assert.equal(requests[0].body.level, 'warn');
+
+  // Within 10 s: batched, not sent immediately to avoid 429.
+  advance(3000);
+  s.update({
+    clip: { kind: 'media-source', duration: 15, width: 1280, height: 720 },
+    selection: {
+      start: 2.5,
+      end: 6.5,
+      liveStartAt: '2026-12-12T14:20:02.500Z',
+      liveEndAt: '2026-12-12T14:20:06.500Z',
+    },
+  });
+  s.event('rewind_loaded', { isIframe: true, bufferedSec: 15 });
+  await flush();
+  assert.equal(requests.length, 1);
+
+  // Next 10 s tick flushes the batched events.
+  tick(10000);
+  await flush();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.context.events.length, 2);
+
+  // Idle tick sends nothing.
+  tick(10000);
+  await flush();
+  assert.equal(requests.length, 2);
+
+  // Export runs under the same operation id and completes.
+  s.startExport({ settings: { fps: 15, quality: 'bei', frames: 60 } });
+  s.stage('encoding');
+  s.progress({ phase: 'encoding', fraction: 0.5, frames: 30 });
+  s.finish({ bytes: 500000, frames: 60 });
+  await flush();
+
+  const ids = new Set(requests.map((r) => r.body.context.operation.id));
+  assert.deepEqual([...ids], ['op1']);
+  const last = requests.at(-1).body;
+  assert.equal(last.event, 'session_completed');
+  assert.equal(last.level, 'warn');
+  assert.equal(last.context.selection.liveStartAt, '2026-12-12T14:20:02.500Z');
+  assert.equal(last.context.selection.liveEndAt, '2026-12-12T14:20:06.500Z');
+  assert.deepEqual(last.context.result, { bytes: 500000, frames: 60 });
+});
+
+test('a session keeps alive on export cancel, records video source range, and caps events', async () => {
+  const { reporter, requests, advance } = harness();
+  const s = reporter.session({
+    pageUrl: 'https://www.bilibili.com/video/BV1xx411c7mD?p=2&spm=abc',
+    mode: 'video_record',
+  });
+  s.event('record_start', { token: 'secret=123', remote: false });
+  s.startExport({
+    selection: { start: 1, end: 4, sourceStart: 101.25, sourceEnd: 104.25 },
+  });
+  s.cancelExport();
+  for (let i = 0; i < 50; i += 1) {
+    advance(10);
+    s.event('step', { i });
+  }
+  s.abandon('page_hide');
+  await flush();
+
+  const last = requests.at(-1).body;
+  assert.equal(last.event, 'session_abandoned');
+  assert.equal(last.level, 'info');
+  assert.equal(last.context.page, 'https://www.bilibili.com/video/BV1xx411c7mD?p=2');
+  assert.equal(last.context.selection.sourceStart, 101.25);
+  assert.equal(last.context.selection.sourceEnd, 104.25);
+  assert.ok(last.context.events.length <= 41);
+  assert.ok(!JSON.stringify(last).includes('123'));
+});

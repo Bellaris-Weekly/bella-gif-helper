@@ -2487,24 +2487,68 @@ const { startPageBridge } = require('./page-bridge.js');
     userAgent: navigator.userAgent,
   });
   let closePanelSheets = () => {};
+  let activeSession = null;
+
+  const round3 = (value) => (Number.isFinite(value) ? Math.round(value * 1000) / 1000 : undefined);
 
   function diagnosticDetails(extra = {}) {
     const clip = state.clip;
     let mode = 'video_record';
     if (IS_LIVE_PAGE) mode = state.liveCaptureMode === 'rewind' ? 'live_rewind' : 'live_record';
+    let selection;
+    if (clip) {
+      selection = { start: round3(state.trimStart), end: round3(state.trimEnd) };
+      if (!IS_LIVE_PAGE && Number.isFinite(clip.sourceStart)) {
+        selection.sourceStart = round3(clip.sourceStart + state.trimStart);
+        selection.sourceEnd = round3(clip.sourceStart + state.trimEnd);
+      } else if (IS_LIVE_PAGE && Number.isFinite(clip.liveWallClockStartMs)) {
+        selection.liveStartAt = new Date(clip.liveWallClockStartMs + state.trimStart * 1000).toISOString();
+        selection.liveEndAt = new Date(clip.liveWallClockStartMs + state.trimEnd * 1000).toISOString();
+      }
+    }
     return {
       pageUrl: location.href,
       mode,
       clip: clip ? { kind: clip.kind, duration: clip.duration, width: clip.width, height: clip.height } : undefined,
-      selection: clip ? { start: state.trimStart, end: state.trimEnd } : undefined,
+      selection,
       ...extra,
     };
   }
 
-  // 非导出操作只在真正失败时上报一条。
+  function ensureSession() {
+    if (!activeSession) activeSession = diagnostics.session(diagnosticDetails());
+    else activeSession.update(diagnosticDetails());
+    return activeSession;
+  }
+
+  function endSession(reason) {
+    if (!activeSession) return;
+    const session = activeSession;
+    activeSession = null;
+    session.abandon(reason, diagnosticDetails());
+  }
+
+  function describeVideoSource(video) {
+    const isIframe = Boolean(video?.__liveFrameVideo);
+    const rawSrc = isIframe ? '' : String(video?.currentSrc || video?.src || '');
+    const srcKind = !video ? 'none'
+      : isIframe ? 'iframe'
+        : video.srcObject ? 'stream'
+          : /^blob:/i.test(rawSrc) ? 'blob'
+            : rawSrc ? 'url' : 'empty';
+    return { hasVideo: Boolean(video), isIframe, srcKind };
+  }
+
   function reportFailure(action, error) {
     if (error instanceof CancelledError) return;
-    diagnostics.begin(action, diagnosticDetails()).fail(error);
+    const session = activeSession;
+    activeSession = null;
+    if (session) {
+      session.update(diagnosticDetails());
+      session.fail(error, { action });
+    } else {
+      diagnostics.begin(action, diagnosticDetails()).fail(error);
+    }
   }
 
   function formatTime(seconds) {
@@ -3805,6 +3849,7 @@ const { startPageBridge } = require('./page-bridge.js');
     stopTrimPreview();
     setOutputPreviewVisible(false);
     el.panel.classList.add('hidden');
+    activeSession?.event('panel_closed');
   }
 
   function setLiveCaptureMode(mode) {
@@ -3827,6 +3872,7 @@ const { startPageBridge } = require('./page-bridge.js');
     if (!IS_LIVE_PAGE || !liveMediaCollector || state.busy || state.mode === 'recording' || state.mode === 'exporting') return;
     const sourceVideo = getMainVideo();
     if (!sourceVideo) {
+      ensureSession().event('rewind_no_video', describeVideoSource(null), { warn: true });
       showToast('未找到正在播放的直播画面。', 'error');
       return;
     }
@@ -3840,6 +3886,14 @@ const { startPageBridge } = require('./page-bridge.js');
       const snapshot = await Promise.resolve(liveMediaCollector.getSnapshot(sourceVideo));
       if (currentPageKey() !== expectedPageKey || state.routeGeneration !== expectedGeneration) return;
       if (!snapshot) {
+        const status = liveMediaCollector.getStatus(sourceVideo);
+        const seconds = Math.max(0, Number(status?.duration) || 0);
+        ensureSession().event(seconds >= 0.1 ? 'rewind_waiting_keyframe' : 'rewind_warmup_empty', {
+          ...describeVideoSource(sourceVideo),
+          statusState: status?.state || 'none',
+          bufferedSec: Math.round(seconds * 10) / 10,
+          frameCount: liveMediaCollector.getFrameVideos().length,
+        }, { warn: true });
         showToast(liveWarmupMessage(sourceVideo));
         return;
       }
@@ -3861,6 +3915,12 @@ const { startPageBridge } = require('./page-bridge.js');
         disposeClip();
         return;
       }
+      const session = ensureSession();
+      session.update(diagnosticDetails());
+      session.event('rewind_loaded', {
+        isIframe: Boolean(sourceVideo.__liveFrameVideo),
+        bufferedSec: Math.round((Number(snapshot.duration) || 0) * 10) / 10,
+      });
       state.mode = 'edit';
       el.panel.classList.remove('hidden');
       el.panel.scrollTop = 0;
@@ -4240,6 +4300,7 @@ const { startPageBridge } = require('./page-bridge.js');
     el.panel.classList.add('hidden');
     updateModeUi();
     setStatus('');
+    ensureSession().event('record_start', { remote: Boolean(recording.remote) });
     recording.timerId = setInterval(() => updateRecordingUi(recording), 200);
     if (maxTimer) {
       recording.maxTimerId = setTimeout(() => stopRecording('limit'), MAX_RECORD_SECONDS * 1000);
@@ -4480,6 +4541,7 @@ const { startPageBridge } = require('./page-bridge.js');
       return;
     }
     if (measuredDuration < 0.2 || recording.chunks.length === 0) {
+      ensureSession().event('record_too_short', { durationSec: Math.round(measuredDuration * 10) / 10 }, { warn: true });
       state.mode = 'capture';
       updateModeUi();
       setStatus('片段太短，至少需要 0.2 秒。', 'error');
@@ -4515,6 +4577,12 @@ const { startPageBridge } = require('./page-bridge.js');
       updateModeUi();
       updateEstimatedFileSize();
       setStatus('');
+      const session = ensureSession();
+      session.update(diagnosticDetails());
+      session.event('record_loaded', {
+        stopReason: recording.stopReason || 'manual',
+        durationSec: Math.round(measuredDuration * 10) / 10,
+      });
       requestAnimationFrame(() => { void ensureTrimPreviewPlaying(); });
       if (recording.stopReason === 'limit') {
         showToast(`已达到 ${MAX_RECORD_SECONDS} 秒上限。`, 'success');
@@ -6586,7 +6654,8 @@ const { startPageBridge } = require('./page-bridge.js');
     try {
       settings = readExportSettings();
       fileName = makeFileName(settings);
-      exportLog = diagnostics.begin('export', diagnosticDetails({
+      exportLog = ensureSession();
+      exportLog.startExport(diagnosticDetails({
         settings: {
           fps: settings.fps,
           quality: settings.quality,
@@ -6673,6 +6742,7 @@ const { startPageBridge } = require('./page-bridge.js');
 
       updateEstimatedFileSize({ actualBytes: blob.size });
       exportLog?.finish({ bytes: blob.size, frames: settings.finalFrames });
+      if (activeSession === exportLog) activeSession = null;
       setProgress(100);
       downloadBlob(blob, fileName);
       setStatus(`已导出并下载 · ${formatFileSize(blob.size)}`, 'success');
@@ -6680,7 +6750,13 @@ const { startPageBridge } = require('./page-bridge.js');
         showToast(el.status.textContent, 'success');
       }
     } catch (error) {
-      exportLog?.fail(error, { canceled: error instanceof CancelledError || Boolean(exportController?.signal.aborted) });
+      const canceled = error instanceof CancelledError || Boolean(exportController?.signal.aborted);
+      if (canceled) {
+        exportLog?.cancelExport();
+      } else {
+        exportLog?.fail(error, { action: 'export' });
+        if (activeSession === exportLog) activeSession = null;
+      }
       setStatus(friendlyError(error), error instanceof CancelledError ? '' : 'error');
     } finally {
       encodingSession?.destroy();
@@ -6728,6 +6804,7 @@ const { startPageBridge } = require('./page-bridge.js');
 
   function returnToCaptureStage() {
     if (state.mode !== 'edit' || state.busy) return;
+    endSession('return_to_capture');
     disposeClip();
     state.mode = 'capture';
     el.panel.classList.add('hidden');
@@ -6739,6 +6816,7 @@ const { startPageBridge } = require('./page-bridge.js');
   function handleNewRecording() {
     if (state.mode !== 'edit' || state.busy) return;
     if (IS_LIVE_PAGE && state.liveCaptureMode === 'rewind') {
+      endSession('re_rewind');
       void captureLiveRewind();
       return;
     }
@@ -6751,6 +6829,7 @@ const { startPageBridge } = require('./page-bridge.js');
     else if (state.pageKey !== key) {
       state.routeGeneration += 1;
       if (state.mode !== 'recording' && state.mode !== 'exporting') {
+        endSession('route_change');
         state.pageKey = key;
         disposeClip();
         clearPageSelection({ keepStatus: true });
@@ -7021,7 +7100,9 @@ const { startPageBridge } = require('./page-bridge.js');
   window.addEventListener('resize', () => scheduleViewportSync(true));
   window.addEventListener('scroll', () => scheduleViewportSync(false), true);
 
+  window.addEventListener('pagehide', () => endSession('page_hide'));
   window.addEventListener('beforeunload', () => {
+    endSession('page_unload');
     discardEditorBackgroundIntent();
     clearEditorViewportAnimation();
     stopTimelineRefit();
